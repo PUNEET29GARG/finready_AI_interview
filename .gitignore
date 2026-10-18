@@ -1,0 +1,20 @@
+# Secrets: never commit these
+.env
+.env.*
+!.env.example
+.dev.vars
+
+# Libraries and build output
+node_modules/
+dist/
+build/
+.vite/
+.wrangler/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Operating system files
+Thumbs.db
+.DS_Store
