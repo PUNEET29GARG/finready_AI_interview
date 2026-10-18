@@ -1,0 +1,23 @@
+{
+  "v": 3,
+  "createdOnFiles": {"v": 1, "at": "2026-10-15T13:35:00Z"},
+  "title": "FinReady UI Mockups",
+  "launch": {"view": "canvas"},
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {"x": 0, "y": 0, "w": 1440, "h": 1150, "title": "Home", "expand": "fill", "is_interactive": true},
+    "InterviewSetup.dc.html": {"x": 1520, "y": 0, "w": 1440, "h": 1150, "title": "Interview practice — start", "expand": "fill", "is_interactive": true},
+    "Interview.dc.html": {"x": 3040, "y": 0, "w": 1440, "h": 1100, "title": "Interview session", "expand": "fill", "is_interactive": true},
+    "Doubt.dc.html": {"x": 0, "y": 1270, "w": 1440, "h": 1000, "title": "Clear My Doubt", "expand": "fill", "is_interactive": true},
+    "History.dc.html": {"x": 1520, "y": 1270, "w": 1440, "h": 1000, "title": "History", "expand": "fill", "is_interactive": true},
+    "QuestionBank.dc.html": {"x": 3040, "y": 1270, "w": 1440, "h": 1000, "title": "Question bank", "expand": "fill", "is_interactive": true},
+    "MyBook.dc.html": {"x": 0, "y": 2390, "w": 1440, "h": 1100, "title": "My Prep Book", "expand": "fill", "is_interactive": true},
+    "Performance.dc.html": {"x": 1520, "y": 2390, "w": 1440, "h": 1150, "title": "Performance (new)", "expand": "fill", "is_interactive": true},
+    "Account.dc.html": {"x": 3040, "y": 2390, "w": 1440, "h": 1000, "title": "Account", "expand": "fill", "is_interactive": true}
+  },
+  "order": ["Main.dc.html", "InterviewSetup.dc.html", "Interview.dc.html", "Doubt.dc.html", "History.dc.html", "QuestionBank.dc.html", "MyBook.dc.html", "Performance.dc.html", "Account.dc.html"],
+  "notes": {
+    "heading": {"x": 0, "y": -300, "text": "FinReady — learner screens (laptop)", "kind": "title1", "maxW": 4480}
+  },
+  "designSystems": []
+}
