@@ -1,1 +1,70 @@
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap");
 @import "tailwindcss";
+
+/* Design tokens from FRONTEND_SPEC section 2.1.
+   Each --color-NAME becomes classes like bg-NAME, text-NAME, border-NAME. */
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --color-canvas: #f6f5f2;
+  --color-ink: #141414;
+  --color-ink-2: #5c5852;
+  --color-ink-3: #6b665f;
+  --color-ink-body: #3a3733;
+  --color-line: #e7e4de;
+  --color-line-input: #e4e0d9;
+  --color-line-soft: #f0ede8;
+  --color-field: #fbfaf8;
+  --color-segment: #ece9e3;
+
+  --color-orange: #ff6a00;
+  --color-orange-tint: #fff1e6;
+  --color-orange-text: #b34700;
+  --color-orange-deep: #8a3600;
+  --color-orange-light: #ff8a3d;
+  --color-orange-pale: #ffb27a;
+
+  --color-blue-text: #2440a8;
+  --color-blue-deep: #1a2f7a;
+  --color-blue-tint: #eaf0ff;
+
+  --color-danger: #a61b1b;
+  --color-danger-line: #f2c4c4;
+  --color-red-tint: #fdecec;
+  --color-success: #1f6b45;
+
+  --color-nav-text: #d9d5ce;
+  --color-nav-muted: #a8a39b;
+  --color-dark-line: #2e2e2e;
+  --color-dark-raised: #222222;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  a {
+    color: var(--color-orange-text);
+    text-decoration: none;
+  }
+  a:hover {
+    text-decoration: underline;
+  }
+  button {
+    font: inherit;
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-blue-text);
+    outline-offset: 2px;
+  }
+}
