@@ -4,9 +4,10 @@ import Icon from '../components/Icon.jsx'
 import Riya from '../components/Riya.jsx'
 import { Card, ErrorBox, Loading, Segmented, btnOutline, useLoad } from '../components/ui.jsx'
 import { getInterview, submitAnswer } from '../data/api.js'
-import { DEMO_TRANSCRIPT } from '../data/mock.js'
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()))
+// Voice answers are built in a later step. Until then everyone types.
+const VOICE_READY = false
 const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 export default function Interview() {
@@ -20,7 +21,8 @@ export default function Interview() {
     if (loaded) setIv(loaded)
   }, [loaded])
 
-  const [mode, setMode] = useState('speak')
+  const [mode, setMode] = useState('type')
+  const [notice, setNotice] = useState(null)
   const [answer, setAnswer] = useState('')
   const [rec, setRec] = useState({ state: 'idle', seconds: 0 }) // idle | recording | stopped
   const [saving, setSaving] = useState(false)
@@ -32,6 +34,7 @@ export default function Interview() {
   useEffect(() => {
     if (!loaded) return
     setAnswer(loaded.draft || '')
+    setNotice(null)
     setRec(loaded.draft ? { state: 'stopped', seconds: 42 } : { state: 'idle', seconds: 0 })
   }, [loaded])
 
@@ -55,7 +58,6 @@ export default function Interview() {
   function toggleRecord() {
     if (rec.state === 'recording') {
       setRec((r) => ({ ...r, state: 'stopped' }))
-      setAnswer((a) => a || DEMO_TRANSCRIPT)
     } else {
       setRec({ state: 'recording', seconds: 0 })
     }
@@ -74,10 +76,13 @@ export default function Interview() {
       const updated = await submitAnswer(iv.id, answer, key.current)
       key.current = newKey()
       setSaveState('saved')
+      setNotice(updated.notice ?? null)
       setIv(updated)
-      setAnswer('')
-      setRec({ state: 'idle', seconds: 0 })
-      if (updated.current >= updated.questions.length) navigate('/history')
+      if (!updated.notice) {
+        setAnswer('')
+        setRec({ state: 'idle', seconds: 0 })
+        if (updated.current >= updated.questions.length) navigate(`/history/${updated.id}`)
+      }
     } catch (e) {
       setSaveState('failed')
       setError(e)
@@ -167,7 +172,11 @@ export default function Interview() {
               />
             </div>
 
-            {mode === 'speak' && (
+            {mode === 'speak' && !VOICE_READY && (
+              <div className="rounded-[14px] bg-orange-tint px-4 py-3.5 text-sm text-orange-deep">Voice answers are coming in the next update. Please type your answer for now.</div>
+            )}
+
+            {mode === 'speak' && VOICE_READY && (
               <div className="flex flex-wrap items-center gap-3.5 rounded-[14px] bg-orange-tint px-4 py-3.5">
                 <button
                   type="button"
@@ -192,7 +201,7 @@ export default function Interview() {
 
             <div className="flex flex-col gap-2">
               <label htmlFor="answer" className="text-[13px] font-semibold text-ink-2">
-                {mode === 'speak' ? 'Transcript (you can edit it)' : 'Type your answer'}
+                {mode === 'speak' && VOICE_READY ? 'Transcript (you can edit it)' : 'Type your answer'}
               </label>
               <textarea
                 id="answer"
@@ -203,10 +212,11 @@ export default function Interview() {
               />
             </div>
 
+            {notice && <div role="status" className="rounded-[14px] bg-blue-tint px-4 py-3 text-sm text-blue-deep">{notice}</div>}
             <ErrorBox error={error} onRetry={error?.code === 'CONFLICT' ? () => window.location.reload() : submit} />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-[13px] text-ink-3">Microphone and playback are working. You can switch to typing at any time.</span>
+              <span className="text-[13px] text-ink-3">Your answers are saved with your feedback for 90 days.</span>
               <div className="flex gap-2.5">
                 <button type="button" onClick={startOver} className={btnOutline} disabled={saving}>
                   <Icon name="redo" />
@@ -238,9 +248,15 @@ export default function Interview() {
               </div>
               <FeedbackList title="What went well" tone="text-success" items={fb.wentWell} />
               <FeedbackList title="To make it stronger" tone="text-orange-text" items={fb.stronger} />
+              {fb.modelExplanation && (
+                <div className="flex flex-col gap-1.5 rounded-[14px] bg-field px-4 py-3.5">
+                  <span className="text-xs font-bold text-ink-3">What a strong answer covers</span>
+                  <p className="m-0 text-sm leading-[1.5] text-ink-body">{fb.modelExplanation}</p>
+                </div>
+              )}
               {fb.followUp && (
                 <div className="flex flex-col gap-1.5 rounded-[14px] bg-blue-tint px-4 py-3.5">
-                  <span className="text-xs font-bold text-blue-text">Follow-up you answered</span>
+                  <span className="text-xs font-bold text-blue-text">An interviewer might ask next</span>
                   <p className="m-0 text-sm leading-[1.5] text-blue-deep">{fb.followUp}</p>
                 </div>
               )}

@@ -29,7 +29,7 @@ export default function Account() {
     return (
       <Card className="max-w-[520px]">
         <h1 className="m-0 text-2xl font-extrabold">Your account is deleted</h1>
-        <p className="text-sm leading-[1.55] text-ink-body">This is a demo, so nothing was really removed. Refresh the page to start again.</p>
+        <p className="text-sm leading-[1.55] text-ink-body">Your profile and interviews have been removed.</p>
       </Card>
     )
   }

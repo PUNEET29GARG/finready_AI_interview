@@ -3,6 +3,7 @@ import { NavLink, Outlet } from 'react-router-dom'
 import Icon from './Icon.jsx'
 import logo from '../assets/logo-full-reversed.png'
 import { getFeatureFlags } from '../data/api.js'
+import { useAuth } from '../auth/AuthProvider.jsx'
 
 // Every sidebar item, with the flag that switches it on.
 const NAV = [
@@ -18,6 +19,7 @@ const NAV = [
 
 export default function Layout() {
   const [flags, setFlags] = useState(null)
+  const { signOut } = useAuth()
   useEffect(() => {
     getFeatureFlags().then(setFlags)
   }, [])
@@ -53,6 +55,7 @@ export default function Layout() {
 
         <button
           type="button"
+          onClick={signOut}
           className="hidden items-center gap-3 rounded-xl border border-dark-line bg-[#1E1E1E] px-3.5 py-3 text-[15px] font-medium text-nav-text min-[900px]:mt-auto min-[900px]:flex"
         >
           <Icon name="signout" />
