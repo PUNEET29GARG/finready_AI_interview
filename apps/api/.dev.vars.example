@@ -1,0 +1,7 @@
+# Copy this file to .dev.vars (same folder) and fill in YOUR values.
+# .dev.vars is private and is never committed to Git.
+SUPABASE_URL=https://YOUR-PROJECT-REF.supabase.co
+SUPABASE_SECRET_KEY=paste-the-secret-key-here
+# Leave AI settings alone until you create an AI key:
+# AI_PROVIDER=gemini
+# GEMINI_API_KEY=paste-later
