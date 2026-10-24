@@ -1,0 +1,20 @@
+name = "finready-api"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+
+# Runs the retention clean-up every day at 02:00 India time (20:30 UTC).
+[triggers]
+crons = ["30 20 * * *"]
+
+[vars]
+# Browser addresses allowed to call this API (comma separated).
+ALLOWED_ORIGINS = "http://localhost:5173"
+# "mock" = built-in fake reviewer (no AI key needed). "gemini" = real AI.
+AI_PROVIDER = "mock"
+GEMINI_MODEL = "gemini-3.1-flash-lite"
+DAILY_INTERVIEWS = "3"
+DAILY_AI_CALLS = "60"
+
+# Secrets are NOT written here. Locally they live in .dev.vars; online you
+# add them with `npx wrangler secret put NAME`.
+#   SUPABASE_URL, SUPABASE_SECRET_KEY, GEMINI_API_KEY (later)
