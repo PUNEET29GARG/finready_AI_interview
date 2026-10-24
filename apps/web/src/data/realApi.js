@@ -1,0 +1,43 @@
+// The real data layer: talks to our Worker API. Same function names as mockApi.js.
+import { apiUrl, supabase } from '../lib/supabase.js'
+
+async function request(method, path, body) {
+  const { data } = await supabase.auth.getSession()
+  const token = data.session?.access_token
+  let res
+  try {
+    res = await fetch(apiUrl + path, {
+      method,
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    throw Object.assign(new Error('We could not reach the server. Check your connection and try again.'), { code: 'NETWORK' })
+  }
+  let payload = null
+  try {
+    payload = await res.json()
+  } catch {}
+  if (!res.ok) {
+    if (res.status === 401) await supabase.auth.signOut({ scope: 'local' })
+    const e = payload?.error
+    throw Object.assign(new Error(e?.message || 'Something went wrong. Try again.'), { code: e?.code || 'ERROR' })
+  }
+  return payload
+}
+
+export const getHome = () => request('GET', '/api/home')
+export const listTopics = () => request('GET', '/api/topics')
+export const startInterview = (topicId) => request('POST', '/api/interviews', { topicId })
+export const getInterview = (id) => request('GET', `/api/interviews/${id}`)
+export const submitAnswer = (id, answer, idempotencyKey) => request('POST', `/api/interviews/${id}/answers`, { answer, idempotencyKey })
+export const listHistory = (filter = 'all') => request('GET', `/api/history?filter=${encodeURIComponent(filter)}`)
+export const getHistoryItem = (id) => request('GET', `/api/history/${id}`)
+export const deleteInterview = (id) => request('DELETE', `/api/interviews/${id}`)
+export const getAccount = () => request('GET', '/api/account')
+export const updatePreferences = (changes) => request('PATCH', '/api/account', changes)
+export const deleteAccount = async () => {
+  const out = await request('DELETE', '/api/account')
+  await supabase.auth.signOut({ scope: 'local' })
+  return out
+}

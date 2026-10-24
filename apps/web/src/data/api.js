@@ -1,196 +1,22 @@
-// The data layer. Screens call ONLY these functions (FRONTEND_SPEC section 6).
-// Today they return demo data from mock.js after a short fake delay.
-// Later we swap the insides for real calls to the backend; screens stay the same.
-//
-// Practising failure states: open the browser console and type, for example,
-//   window.finreadySim = 'saveFailed'
-// Options: 'saveFailed', 'conflict', 'aiError', 'limit'. Set it to null to switch off.
-
-import { DEMO_TRANSCRIPT, FS_REVIEW, INTERVIEWS, MF_FEEDBACK, MF_QUESTIONS, TOPICS, TOPIC_QUESTIONS, USER } from './mock.js'
+// The data layer. Screens call ONLY these functions.
+// With backend settings in .env.local they use the real API (realApi.js);
+// without them they use demo data (mockApi.js).
+import { hasBackend } from '../lib/supabase.js'
 import { FLAGS } from './flags.js'
+import * as mock from './mockApi.js'
+import * as real from './realApi.js'
 
-const wait = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms))
-const fail = (code, message) => Object.assign(new Error(message), { code })
-const sim = () => (typeof window !== 'undefined' ? window.finreadySim : null)
+const impl = hasBackend ? real : mock
 
-// In-memory state for this browser tab. A refresh resets it.
-const db = {
-  user: { ...USER, preferences: { ...USER.preferences } },
-  interviews: INTERVIEWS.map((i) => ({ ...i })),
-  running: {
-    'iv-mf': {
-      id: 'iv-mf',
-      topicId: 'mf',
-      current: 2,
-      questions: MF_QUESTIONS.slice(),
-      feedback: { 0: MF_FEEDBACK[0], 1: MF_FEEDBACK[1] },
-      draft: DEMO_TRANSCRIPT,
-    },
-  },
-  interviewsLeftToday: 2,
-}
-
-const topicName = (id) => TOPICS.find((t) => t.id === id)?.name ?? 'Interview'
-
-function addDays(iso, days) {
-  const d = new Date(iso + 'T00:00:00')
-  d.setDate(d.getDate() + days)
-  return d.toISOString().slice(0, 10)
-}
-
-function row(i) {
-  return {
-    ...i,
-    topic: topicName(i.topicId),
-    availableUntil: addDays(i.started, 90), // full interview details are kept 90 days
-  }
-}
-
-export async function getFeatureFlags() {
-  return { ...FLAGS }
-}
-
-export async function getHome() {
-  await wait()
-  const unfinished = db.interviews.find((i) => i.status === 'in_progress')
-  const run = unfinished && db.running[unfinished.id]
-  return {
-    userFirstName: db.user.firstName,
-    userName: db.user.name,
-    userInitials: db.user.initials,
-    unfinished: unfinished
-      ? {
-          id: unfinished.id,
-          title: `${topicName(unfinished.topicId)} mock interview`,
-          step: (run?.current ?? unfinished.answered) + 1,
-          total: unfinished.total,
-          note: 'Question ' + ((run?.current ?? unfinished.answered) + 1) + ' of ' + unfinished.total + ' · started on your phone',
-        }
-      : null,
-    suggestedTopics: ['fs', 'val', 'mix'].map((id) => ({ id, name: topicName(id) })),
-    recent: db.interviews.filter((i) => i.status === 'completed').slice(0, 3).map(row),
-  }
-}
-
-export async function listTopics() {
-  await wait()
-  return {
-    topics: TOPICS,
-    unfinished: await (async () => {
-      const u = db.interviews.find((i) => i.status === 'in_progress')
-      return u ? { id: u.id, topicId: u.topicId, topic: topicName(u.topicId), step: (db.running[u.id]?.current ?? u.answered) + 1, total: u.total } : null
-    })(),
-    quota: { left: db.interviewsLeftToday, total: 3 },
-  }
-}
-
-export async function startInterview(topicId) {
-  await wait(400)
-  if (sim() === 'limit' || db.interviewsLeftToday <= 0) {
-    throw fail('LIMIT', 'You have used all 3 interviews for today. Come back tomorrow.')
-  }
-  const existing = db.interviews.find((i) => i.topicId === topicId && i.status === 'in_progress')
-  if (existing) return { id: existing.id }
-  const id = 'iv-' + Math.random().toString(36).slice(2, 8)
-  const name = topicName(topicId)
-  const real = TOPIC_QUESTIONS[topicId] ?? []
-  const questions = Array.from({ length: 5 }, (_, n) => real[n] ?? `Practice question ${n + 1} on ${name.toLowerCase()} (demo content)`)
-  db.interviews.unshift({ id, topicId, started: new Date().toISOString().slice(0, 10), status: 'in_progress', answered: 0, total: 5 })
-  db.running[id] = { id, topicId, current: 0, questions, feedback: {}, draft: '' }
-  db.interviewsLeftToday -= 1
-  return { id }
-}
-
-export async function getInterview(id) {
-  await wait()
-  const run = db.running[id]
-  if (!run) throw fail('NOT_FOUND', 'We could not find this interview.')
-  return { ...run, title: `${topicName(run.topicId)} mock interview`, feedback: { ...run.feedback } }
-}
-
-// Returns the updated interview. idempotencyKey makes a double click safe:
-// sending the same key twice must not record the answer twice.
-const seenKeys = new Set()
-export async function submitAnswer(id, answer, idempotencyKey) {
-  await wait(700)
-  const run = db.running[id]
-  if (!run) throw fail('NOT_FOUND', 'We could not find this interview.')
-  if (sim() === 'saveFailed') throw fail('SAVE_FAILED', 'We could not save your answer. Check your connection and try again.')
-  if (sim() === 'conflict') throw fail('CONFLICT', 'This interview was changed on another device. Reload to see the latest version.')
-  if (sim() === 'aiError') throw fail('AI_ERROR', 'Riya could not review this answer just now. Your answer is saved. Try again in a moment.')
-  if (!answer.trim()) throw fail('EMPTY', 'Write or record an answer first.')
-  if (!seenKeys.has(idempotencyKey)) {
-    seenKeys.add(idempotencyKey)
-    const n = run.current
-    run.feedback[n] = MF_FEEDBACK[n] ?? {
-      title: 'Feedback on your answer',
-      wentWell: ['You answered in a clear, structured way.'],
-      stronger: ['Add one concrete example (demo feedback).'],
-      followUp: null,
-    }
-    run.current = Math.min(n + 1, run.questions.length)
-    run.draft = ''
-    const item = db.interviews.find((i) => i.id === id)
-    item.answered = run.current
-    if (run.current >= run.questions.length) item.status = 'completed'
-  }
-  return getInterview(id)
-}
-
-export async function listHistory(filter = 'all') {
-  await wait()
-  const key = { completed: 'completed', in_progress: 'in_progress' }[filter]
-  return db.interviews.filter((i) => !key || i.status === key).map(row)
-}
-
-export async function getHistoryItem(id) {
-  await wait()
-  const item = db.interviews.find((i) => i.id === id)
-  if (!item) throw fail('NOT_FOUND', 'We could not find this interview.')
-  const run = db.running[id]
-  let lines = FS_REVIEW
-  if (item.topicId !== 'fs') {
-    const qs = run?.questions ?? MF_QUESTIONS
-    lines = qs.slice(0, item.answered).map((q, n) => ({
-      q,
-      note: run?.feedback[n]?.wentWell[0] ?? 'Clear answer. Add one concrete example (demo feedback).',
-      followUp: false,
-    }))
-  }
-  return { ...row(item), lines }
-}
-
-export async function deleteInterview(id) {
-  await wait(300)
-  db.interviews = db.interviews.filter((i) => i.id !== id)
-  delete db.running[id]
-  return { ok: true }
-}
-
-export async function getAccount() {
-  await wait()
-  return {
-    name: db.user.name,
-    initials: db.user.initials,
-    email: db.user.email,
-    preferences: { ...db.user.preferences },
-    signIn: [
-      { name: 'Email one-time code', state: 'Active' },
-      { name: 'Google', state: 'Connected' },
-    ],
-  }
-}
-
-export async function updatePreferences(changes) {
-  await wait(300)
-  if (sim() === 'saveFailed') throw fail('SAVE_FAILED', 'We could not save your changes. Try again.')
-  const { name, ...prefs } = changes
-  if (name !== undefined) db.user.name = name
-  db.user.preferences = { ...db.user.preferences, ...prefs }
-  return getAccount()
-}
-
-export async function deleteAccount() {
-  await wait(500)
-  return { ok: true }
-}
+export const getFeatureFlags = async () => ({ ...FLAGS })
+export const getHome = (...a) => impl.getHome(...a)
+export const listTopics = (...a) => impl.listTopics(...a)
+export const startInterview = (...a) => impl.startInterview(...a)
+export const getInterview = (...a) => impl.getInterview(...a)
+export const submitAnswer = (...a) => impl.submitAnswer(...a)
+export const listHistory = (...a) => impl.listHistory(...a)
+export const getHistoryItem = (...a) => impl.getHistoryItem(...a)
+export const deleteInterview = (...a) => impl.deleteInterview(...a)
+export const getAccount = (...a) => impl.getAccount(...a)
+export const updatePreferences = (...a) => impl.updatePreferences(...a)
+export const deleteAccount = (...a) => impl.deleteAccount(...a)

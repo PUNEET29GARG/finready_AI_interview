@@ -30,13 +30,31 @@ export default function HistoryReview() {
         </div>
         <ol className="m-0 flex list-none flex-col gap-3 p-0">
           {d.lines.map((l, i) => (
-            <li key={l.q} className="flex flex-col gap-1 rounded-[14px] border border-line-soft bg-field px-4 py-3.5">
+            <li key={l.q} className="flex flex-col gap-3 rounded-[14px] border border-line-soft bg-field px-4 py-3.5">
               <span className="text-[15px] font-bold">
                 {i + 1}. {l.q}
               </span>
-              <span className="text-sm leading-[1.55] text-ink-2">
-                {l.note} {l.followUp && <span className="font-bold text-blue-text">+ 1 follow-up</span>}
-              </span>
+              {l.answer && (
+                <div className="flex flex-col gap-1 rounded-xl bg-white px-3.5 py-3">
+                  <span className="text-xs font-bold text-ink-3">Your answer</span>
+                  <p className="m-0 whitespace-pre-wrap text-sm leading-[1.55] text-ink-body">{l.answer}</p>
+                </div>
+              )}
+              {l.wentWell?.length > 0 && <ReviewList title="What went well" tone="text-success" items={l.wentWell} />}
+              {l.stronger?.length > 0 && <ReviewList title="To make it stronger" tone="text-orange-text" items={l.stronger} />}
+              {l.modelExplanation && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-sm font-bold text-ink-2">What a strong answer covers</span>
+                  <p className="m-0 text-sm leading-[1.55] text-ink-body">{l.modelExplanation}</p>
+                </div>
+              )}
+              {l.communicationNote && <p className="m-0 text-sm leading-[1.55] text-ink-2">{l.communicationNote}</p>}
+              {l.followUp && (
+                <div className="rounded-xl bg-blue-tint px-3.5 py-3">
+                  <span className="text-xs font-bold text-blue-text">An interviewer might ask next</span>
+                  <p className="m-0 mt-1 text-sm leading-[1.5] text-blue-deep">{l.followUp}</p>
+                </div>
+              )}
             </li>
           ))}
         </ol>
@@ -47,5 +65,18 @@ export default function HistoryReview() {
         )}
       </Card>
     </>
+  )
+}
+
+function ReviewList({ title, tone, items }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <h3 className={`m-0 text-sm font-bold ${tone}`}>{title}</h3>
+      <ul className="m-0 flex list-disc flex-col gap-1.5 pl-[18px] text-sm leading-[1.55] text-ink-body">
+        {items.map((t) => (
+          <li key={t}>{t}</li>
+        ))}
+      </ul>
+    </div>
   )
 }
