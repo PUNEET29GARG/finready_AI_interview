@@ -3,8 +3,9 @@ import { ApiError } from './lib/http.js'
 import { getUser, deleteAuthUser } from './lib/supabase.js'
 import { makeAi } from './lib/ai.js'
 import { generateFeedback } from './lib/feedback.js'
-import { MAX_ANSWER_CHARS, MAX_STRIKES_PER_DAY, looksLikeInjection } from './lib/guard.js'
+import { MAX_ANSWER_CHARS, MAX_STRIKES_PER_DAY, looksLikeInjection, looksLikeSmallTalk } from './lib/guard.js'
 import { istDay } from './lib/dates.js'
+import { clearCaches, getCached, setCached } from './lib/cache.js'
 
 export const router = createRouter()
 const eq = (v) => `eq.${v}`
@@ -15,8 +16,12 @@ const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) :
 export async function authenticate(req, env, f) {
   const m = /^Bearer (.+)$/.exec(req.headers.get('Authorization') || '')
   if (!m) throw new ApiError(401, 'UNAUTHORIZED', 'Please sign in to continue.')
-  const u = await getUser(env, m[1], f)
+  const token = m[1]
+  const hit = getCached('u:' + token) // remembered for 30 seconds to save a round trip
+  if (hit) return hit
+  const u = await getUser(env, token, f)
   if (!u?.id) throw new ApiError(401, 'UNAUTHORIZED', 'Please sign in again.')
+  setCached('u:' + token, u, 30_000)
   return u
 }
 
@@ -30,16 +35,26 @@ const initialsOf = (name) =>
 
 export async function ensureProfile(ctx) {
   const { db, user } = ctx
+  const hit = getCached('p:' + user.id)
+  if (hit) {
+    ctx.profile = hit
+    return
+  }
   let [p] = await db.select('profiles', { filters: { id: eq(user.id) }, limit: 1 })
   if (!p) {
     ;[p] = (await db.insert('profiles', [{ id: user.id, name: defaultName(user) }], { ignoreDuplicates: true })) ?? []
     if (!p) [p] = await db.select('profiles', { filters: { id: eq(user.id) }, limit: 1 })
   }
+  setCached('p:' + user.id, p, 60_000)
   ctx.profile = p
 }
 
 async function topicRows(db) {
-  return db.select('topics', { filters: { active: 'eq.true' }, order: 'sort_order.asc' })
+  const hit = getCached('topics')
+  if (hit) return hit
+  const rows = await db.select('topics', { filters: { active: 'eq.true' }, order: 'sort_order.asc' })
+  setCached('topics', rows, 300_000) // topics rarely change
+  return rows
 }
 const nameMap = (topics) => Object.fromEntries(topics.map((t) => [t.id, t.name]))
 
@@ -129,12 +144,12 @@ router.add(
 
 router.add('GET', '/api/home', async (ctx) => {
   const { db, user, profile } = ctx
-  const topics = await topicRows(db)
-  const names = nameMap(topics)
-  const [unfinishedRows, recent] = await Promise.all([
+  const [topics, unfinishedRows, recent] = await Promise.all([
+    topicRows(db),
     db.select('interviews', { filters: { user_id: eq(user.id), status: eq('in_progress') }, order: 'created_at.desc', limit: 1 }),
     db.select('interviews', { filters: { user_id: eq(user.id), status: eq('completed') }, order: 'created_at.desc', limit: 3 }),
   ])
+  const names = nameMap(topics)
   const u = unfinishedRows[0]
   const name = profile.name || defaultName(user)
   return {
@@ -245,13 +260,22 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
     throw new ApiError(429, 'LIMIT', 'You have reached today\'s practice limit. Come back tomorrow.')
   }
 
+  const currentQuestion = interview.questions[interview.current_index]?.text ?? 'the question'
+  const offTopicMsg = (lead = 'That does not answer the question.') =>
+    `${lead} Riya is here for finance interview practice, so please answer this one: "${currentQuestion}"`
+  const unsafeMsg = `Please answer the interview question only: "${currentQuestion}". Abusive messages, or messages that try to change Riya's instructions, are not accepted. Repeating them pauses practice for today.`
+
   const notice = async (message, strike) => {
     if (strike) await bump(ctx, { strikes: 1 })
     return { ...(await interviewView(ctx, interview)), notice: message }
   }
 
   if (looksLikeInjection(answer)) {
-    return notice('That looked like an instruction to me, not an interview answer. Please answer the question in your own words.', true)
+    return notice(unsafeMsg, true)
+  }
+
+  if (looksLikeSmallTalk(answer)) {
+    return notice(offTopicMsg('That is a greeting, not an answer.'), false)
   }
 
   const idx = interview.current_index
@@ -275,10 +299,10 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
   await bump(ctx, { ai: 1 })
 
   if (fb.safety.injection_attempt || fb.safety.abuse) {
-    return notice(fb.communication_note || 'Please answer the interview question in your own words.', true)
+    return notice(unsafeMsg, true)
   }
   if (fb.safety.off_topic) {
-    return notice(fb.communication_note || 'That does not look like an answer to the question. Give it a try in your own words.', false)
+    return notice(offTopicMsg(), false)
   }
 
   await db.insert('question_attempts', [
@@ -365,7 +389,10 @@ router.add('PATCH', '/api/account', async (ctx, _p, body) => {
   }
   if (Object.keys(patch).length) {
     const [p] = await ctx.db.update('profiles', { id: eq(ctx.user.id) }, patch)
-    if (p) ctx.profile = p
+    if (p) {
+      ctx.profile = p
+      setCached('p:' + ctx.user.id, p, 60_000)
+    }
   }
   return accountView(ctx)
 })
@@ -373,5 +400,6 @@ router.add('PATCH', '/api/account', async (ctx, _p, body) => {
 router.add('DELETE', '/api/account', async (ctx) => {
   // Deleting the sign-in user cascades to profile, interviews, attempts and usage.
   await deleteAuthUser(ctx.env, ctx.user.id, ctx.fetch)
+  clearCaches()
   return { ok: true }
 })
