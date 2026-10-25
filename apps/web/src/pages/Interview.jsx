@@ -3,11 +3,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import Icon from '../components/Icon.jsx'
 import Riya from '../components/Riya.jsx'
 import { Card, ErrorBox, Loading, Segmented, btnOutline, useLoad } from '../components/ui.jsx'
-import { getInterview, submitAnswer } from '../data/api.js'
+import { getAccount, getInterview, submitAnswer } from '../data/api.js'
+import VoiceHelp from '../components/VoiceHelp.jsx'
+import { canListen, canSpeak, listen, micErrorMessage, speak, stopSpeaking } from '../lib/voice.js'
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()))
-// Voice answers are built in a later step. Until then everyone types.
-const VOICE_READY = false
+const VOICE_READY = canListen // speech-to-text needs Chrome or Edge
+const MAX_CHARS = 3000 // same limit as the server
 const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 export default function Interview() {
@@ -21,8 +23,14 @@ export default function Interview() {
     if (loaded) setIv(loaded)
   }, [loaded])
 
-  const [mode, setMode] = useState('type')
+  const prefs = useLoad(getAccount)
+  const [mode, setMode] = useState(VOICE_READY ? 'speak' : 'type')
+  const recRef = useRef(null)
+  const baseRef = useRef('')
+  const [micError, setMicError] = useState(null)
   const [notice, setNotice] = useState(null)
+  // After an answer is saved we keep that question on screen until the learner presses Next.
+  const [pending, setPending] = useState(null) // { index, answer }
   const [answer, setAnswer] = useState('')
   const [rec, setRec] = useState({ state: 'idle', seconds: 0 }) // idle | recording | stopped
   const [saving, setSaving] = useState(false)
@@ -45,6 +53,53 @@ export default function Interview() {
     return () => clearInterval(t)
   }, [rec.state])
 
+  // Stop recording by itself at the character limit.
+  useEffect(() => {
+    if (rec.state === 'recording' && answer.length >= MAX_CHARS) {
+      recRef.current?.stop()
+      setMicError(`You reached the ${MAX_CHARS.toLocaleString()} character limit, so recording stopped. Shorten the answer if needed, then submit.`)
+    }
+  }, [answer, rec.state])
+
+  // Use the learner's saved answer-mode preference once it loads.
+  useEffect(() => {
+    const m = prefs.data?.preferences?.answerMode
+    if (m) setMode(m === 'speak' && VOICE_READY ? 'speak' : 'type')
+  }, [prefs.data])
+
+  // Read each new question aloud if the learner wants that.
+  // It starts after a short pause, and never while the learner is reading feedback.
+  const questionText = !pending && iv && iv.current < iv.questions.length ? iv.questions[iv.current] : null
+  const readAloud = prefs.data?.preferences?.readAloud
+  // It waits until this browser tab is visible, and stops if the learner leaves the tab.
+  useEffect(() => {
+    if (!(questionText && readAloud && canSpeak)) return undefined
+    let cancel = () => {}
+    let spoken = false
+    const start = () => {
+      cancel = speak(questionText, { delay: 1200, onStart: () => (spoken = true) })
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') cancel()
+      else if (!spoken) start()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    if (document.visibilityState === 'visible') start()
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      cancel()
+    }
+  }, [questionText, readAloud])
+
+  // Stop listening and speaking when leaving the page.
+  useEffect(
+    () => () => {
+      recRef.current?.hardStop()
+      stopSpeaking()
+    },
+    [],
+  )
+
   if (loading) return <Loading />
   if (loadError) return <div className="flex flex-col gap-3"><ErrorBox error={loadError} onRetry={reload} /><Link to="/interview">Back to interview practice</Link></div>
   if (!iv) return <Loading />
@@ -52,24 +107,51 @@ export default function Interview() {
   const total = iv.questions.length
   const n = iv.current // index of the question being asked
   const finished = n >= total
+  const shown = pending ? pending.index : Math.min(n, total - 1) // the question on screen
   const feedbackIndex = Object.keys(iv.feedback).map(Number).sort((a, b) => a - b).pop()
   const fb = feedbackIndex !== undefined ? iv.feedback[feedbackIndex] : null
 
   function toggleRecord() {
+    setMicError(null)
     if (rec.state === 'recording') {
-      setRec((r) => ({ ...r, state: 'stopped' }))
-    } else {
-      setRec({ state: 'recording', seconds: 0 })
+      recRef.current?.stop()
+      return
+    }
+    stopSpeaking()
+    baseRef.current = answer ? answer.trimEnd() + ' ' : ''
+    setRec({ state: 'recording', seconds: 0 })
+    try {
+      recRef.current = listen({
+        onResult: (finalText, interim) => setAnswer(baseRef.current + finalText + interim),
+        onEnd: () => {
+          recRef.current = null
+          setRec((r) => ({ ...r, state: 'stopped' }))
+        },
+        onError: (code) => setMicError(micErrorMessage(code)),
+      })
+    } catch {
+      setMicError(micErrorMessage(''))
+      setRec({ state: 'idle', seconds: 0 })
     }
   }
 
   function startOver() {
+    recRef.current?.hardStop()
+    setMicError(null)
     setAnswer('')
     setRec({ state: 'idle', seconds: 0 })
     setError(null)
   }
 
+  function nextQuestion() {
+    setPending(null)
+    setNotice(null)
+    if (iv.current >= iv.questions.length) navigate(`/history/${iv.id}`)
+  }
+
   async function submit() {
+    recRef.current?.hardStop()
+    stopSpeaking()
     setSaving(true)
     setError(null)
     try {
@@ -79,9 +161,9 @@ export default function Interview() {
       setNotice(updated.notice ?? null)
       setIv(updated)
       if (!updated.notice) {
+        setPending({ index: iv.current, answer })
         setAnswer('')
         setRec({ state: 'idle', seconds: 0 })
-        if (updated.current >= updated.questions.length) navigate(`/history/${updated.id}`)
       }
     } catch (e) {
       setSaveState('failed')
@@ -91,7 +173,7 @@ export default function Interview() {
     }
   }
 
-  const stepClass = (i) => (i < n ? 'bg-orange' : i === n ? 'bg-ink' : 'bg-line-input')
+  const stepClass = (i) => (i < shown || (pending && i === shown) ? 'bg-orange' : i === shown ? 'bg-ink' : 'bg-line-input')
 
   return (
     <>
@@ -103,7 +185,7 @@ export default function Interview() {
           <div>
             <h1 className="m-0 text-2xl font-extrabold tracking-[-0.01em]">{iv.title}</h1>
             <p className="mb-0 mt-1 text-sm text-ink-2">
-              Question {Math.min(n + 1, total)} of {total} · you can leave any time, progress is saved
+              Question {shown + 1} of {total} · you can leave any time, progress is saved
             </p>
           </div>
         </div>
@@ -116,14 +198,14 @@ export default function Interview() {
         </div>
       </header>
 
-      <div className="grid grid-cols-5 gap-2" aria-label={`Progress: question ${Math.min(n + 1, total)} of ${total}`}>
+      <div className="grid grid-cols-5 gap-2" aria-label={`Progress: question ${shown + 1} of ${total}`}>
         {iv.questions.map((_, i) => (
           <div key={i} className="flex flex-col gap-1.5">
             <div className={`h-1.5 rounded-full ${stepClass(i)}`} />
             <span className={`text-xs ${i === n ? 'font-bold text-ink' : 'text-ink-3'}`}>
               {`Q${i + 1}`}
               {i < n && ` · done${iv.feedback[i]?.followUp ? ' + follow-up' : ''}`}
-              {i === n && ' · now'}
+              {i === shown && !pending && ' · now'}
             </span>
           </div>
         ))}
@@ -140,23 +222,36 @@ export default function Interview() {
                     <span key={i} className="w-[3px] rounded-full bg-orange" style={{ height: h }} />
                   ))}
                 </span>
-                <span className="text-[13px] font-bold">Riya is asking</span>
+                <span className="text-[13px] font-bold">{pending ? 'Riya reviewed your answer' : 'Riya is asking'}</span>
               </div>
               <span className="text-xs font-semibold text-nav-muted">Riya · your AI interviewer</span>
             </div>
             <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
-              <span className="text-[13px] font-bold text-orange-light">Question {Math.min(n + 1, total)}</span>
-              <p className="m-0 text-2xl font-bold leading-[1.4] tracking-[-0.01em]">{iv.questions[Math.min(n, total - 1)]}</p>
+              <span className="text-[13px] font-bold text-orange-light">Question {shown + 1}</span>
+              <p className="m-0 text-2xl font-bold leading-[1.4] tracking-[-0.01em]">{iv.questions[shown]}</p>
               <div className="flex flex-wrap items-center gap-2.5">
-                <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[#3A3A3A] bg-dark-raised px-4 py-2.5 text-sm font-semibold text-white">
+                <button type="button" onClick={() => speak(iv.questions[shown], { onError: () => setMicError('Sound could not play. Check your volume and that this tab is not muted, then try again.') })} disabled={!canSpeak} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[#3A3A3A] bg-dark-raised px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">
                   <Icon name="volume" />
                   Play question again
                 </button>
-                <span className="text-[13px] text-nav-muted">The question is also read aloud.</span>
+                <span className="text-[13px] text-nav-muted">{canSpeak ? 'Press to hear the question.' : 'Your browser cannot read aloud.'}</span>
               </div>
             </div>
           </section>
 
+          {pending ? (
+            <Card className="flex flex-col gap-[18px]">
+              <h2 className="m-0 text-[19px] font-bold">Your answer</h2>
+              <p className="m-0 whitespace-pre-wrap rounded-[14px] bg-field px-4 py-3.5 text-[15px] leading-[1.6] text-ink-body">{pending.answer}</p>
+              <p className="m-0 text-sm text-ink-2">Read Riya's feedback on the right. Press Next when you are ready.</p>
+              <div>
+                <button type="button" onClick={nextQuestion} className="inline-flex min-h-11 items-center gap-2 rounded-xl border-0 bg-orange px-5 py-3 text-sm font-extrabold text-ink">
+                  {finished ? 'See full review' : 'Next question'}
+                  <Icon name="arrow" />
+                </button>
+              </div>
+            </Card>
+          ) : (
           <Card className="flex flex-col gap-[18px]">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="m-0 text-[19px] font-bold">Your answer</h2>
@@ -172,8 +267,14 @@ export default function Interview() {
               />
             </div>
 
+            {mode === 'speak' && <VoiceHelp />}
+
             {mode === 'speak' && !VOICE_READY && (
-              <div className="rounded-[14px] bg-orange-tint px-4 py-3.5 text-sm text-orange-deep">Voice answers are coming in the next update. Please type your answer for now.</div>
+              <div className="rounded-[14px] bg-orange-tint px-4 py-3.5 text-sm text-orange-deep">Your browser cannot take voice answers. Use Chrome or Edge, or switch to Type.</div>
+            )}
+
+            {mode === 'speak' && VOICE_READY && micError && (
+              <div role="alert" className="rounded-[14px] bg-red-tint px-4 py-3 text-sm text-danger">{micError}</div>
             )}
 
             {mode === 'speak' && VOICE_READY && (
@@ -193,7 +294,7 @@ export default function Interview() {
                     {rec.state === 'idle' && 'Press the microphone and start speaking'}
                   </div>
                   <div className="mt-0.5 text-[13px] text-ink-2">
-                    {rec.state === 'idle' ? 'Your words appear as text below.' : 'Check the text below and fix anything the microphone misheard.'}
+                    {rec.state === 'idle' ? 'Your words appear as text below.' : 'Check the text and fix anything misheard. Ignore punctuation the browser adds: your answer is judged on what you say.'}
                   </div>
                 </div>
               </div>
@@ -210,13 +311,17 @@ export default function Interview() {
                 onChange={(e) => setAnswer(e.target.value)}
                 className="box-border w-full resize-y rounded-[14px] border-[1.5px] border-line-input bg-field px-4 py-3.5 text-[15px] leading-[1.6] text-ink"
               />
+              <div className={`text-right text-xs ${answer.length > MAX_CHARS ? 'font-bold text-danger' : 'text-ink-3'}`}>
+                {answer.length.toLocaleString()} / {MAX_CHARS.toLocaleString()} characters
+                {answer.length > MAX_CHARS && ' · too long, please shorten it'}
+              </div>
             </div>
 
-            {notice && <div role="status" className="rounded-[14px] bg-blue-tint px-4 py-3 text-sm text-blue-deep">{notice}</div>}
+            {notice && <div role="alert" className="rounded-[14px] bg-orange-tint px-4 py-3 text-sm font-semibold leading-[1.5] text-orange-deep">{notice}</div>}
             <ErrorBox error={error} onRetry={error?.code === 'CONFLICT' ? () => window.location.reload() : submit} />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-[13px] text-ink-3">Your answers are saved with your feedback for 90 days.</span>
+              <span className="text-[13px] text-ink-3">Your browser turns your speech into text. FinReady never saves recordings.</span>
               <div className="flex gap-2.5">
                 <button type="button" onClick={startOver} className={btnOutline} disabled={saving}>
                   <Icon name="redo" />
@@ -225,7 +330,7 @@ export default function Interview() {
                 <button
                   type="button"
                   onClick={submit}
-                  disabled={saving || finished || !answer.trim()}
+                  disabled={saving || finished || !answer.trim() || answer.length > MAX_CHARS}
                   className="inline-flex min-h-11 items-center gap-2 rounded-xl border-0 bg-orange px-5 py-3 text-sm font-extrabold text-ink disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {saving ? 'Checking your answer…' : 'Submit answer'}
@@ -234,6 +339,7 @@ export default function Interview() {
               </div>
             </div>
           </Card>
+          )}
         </div>
 
         <Card aria-label="Feedback on the previous question" className="flex flex-col gap-[18px]">

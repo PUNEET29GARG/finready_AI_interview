@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import Icon from '../components/Icon.jsx'
+import VoiceHelp from '../components/VoiceHelp.jsx'
 import { Card, ErrorBox, Loading, PageHeader, btnPrimary, useLoad } from '../components/ui.jsx'
 import { listTopics, startInterview } from '../data/api.js'
+import { canListen, canSpeak, speak, testMicrophone, voiceCount } from '../lib/voice.js'
 
 const POINTS = ['5 main questions', 'Up to 1 follow-up per question', 'Feedback after every answer', 'Answer by speaking or typing']
 
@@ -14,6 +16,34 @@ export default function InterviewSetup() {
   const [picked, setPicked] = useState(params.get('topic') || 'mf')
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState(null)
+  const [micMsg, setMicMsg] = useState(null)
+  const [micOk, setMicOk] = useState(null)
+  const [spkMsg, setSpkMsg] = useState(null)
+
+  function checkSpeaker() {
+    setSpkMsg('Playing… if you hear nothing, check your volume.')
+    speak('This is Riya. Can you hear me clearly?', {
+      onStart: () => setSpkMsg('Playing. If you heard Riya, sound works.'),
+      onError: (why) =>
+        setSpkMsg(
+          why === 'unsupported' || voiceCount() === 0
+            ? 'This browser or device has no speech voice installed, so questions cannot be read aloud. You can still read and type.'
+            : 'Sound could not play. Check your volume and that this tab is not muted.',
+        ),
+    })
+  }
+
+  async function checkMic() {
+    setMicMsg('Checking…')
+    try {
+      await testMicrophone()
+      setMicOk(true)
+      setMicMsg(canListen ? 'Microphone works. You can answer by speaking.' : 'Microphone works, but this browser cannot turn speech into text. Use Chrome or Edge, or type.')
+    } catch {
+      setMicOk(false)
+      setMicMsg('We could not use the microphone. Allow it in the address bar, or type your answers.')
+    }
+  }
 
   if (loading) return <Loading />
   if (error) return <ErrorBox error={error} onRetry={reload} />
@@ -102,16 +132,18 @@ export default function InterviewSetup() {
           <div className="flex flex-col gap-2.5 rounded-[14px] bg-canvas px-4 py-3.5">
             <span className="text-[13px] font-bold">Quick voice check</span>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="inline-flex min-h-9 items-center gap-1.5 rounded-[10px] border border-line-input bg-white px-3 py-2 text-[13px] font-semibold text-ink">
+              <button type="button" onClick={checkMic} className="inline-flex min-h-9 items-center gap-1.5 rounded-[10px] border border-line-input bg-white px-3 py-2 text-[13px] font-semibold text-ink">
                 <Icon name="mic" size={16} />
                 Test microphone
               </button>
-              <button type="button" className="inline-flex min-h-9 items-center gap-1.5 rounded-[10px] border border-line-input bg-white px-3 py-2 text-[13px] font-semibold text-ink">
+              <button type="button" onClick={checkSpeaker} disabled={!canSpeak} className="inline-flex min-h-9 items-center gap-1.5 rounded-[10px] border border-line-input bg-white px-3 py-2 text-[13px] font-semibold text-ink disabled:opacity-60">
                 <Icon name="speaker" size={16} />
                 Test speaker
               </button>
             </div>
-            <span className="text-xs text-ink-2">No microphone? You can still type every answer.</span>
+            {spkMsg && <span role="status" className="text-xs text-ink-2">{spkMsg}</span>}
+            <span role="status" className={`text-xs ${micOk === false ? 'text-danger' : micOk ? 'text-success' : 'text-ink-2'}`}>{micMsg ?? 'No microphone? You can still type every answer.'}</span>
+            <VoiceHelp />
           </div>
 
           <ErrorBox error={startError} />

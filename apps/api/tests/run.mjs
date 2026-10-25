@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { handle } from '../src/app.js'
 import { makeFake } from './fake-supabase.mjs'
 import { makeAi } from '../src/lib/ai.js'
+import { clearCaches } from '../src/lib/cache.js'
 
 const env = { SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_SECRET_KEY: 'sb_secret_fake', ALLOWED_ORIGINS: 'http://localhost:5173', AI_PROVIDER: 'mock' }
 let fake, passed = 0, failed = 0
@@ -22,6 +23,7 @@ const key = () => `key-${Date.now()}-${n++}`
 
 async function test(name, fn) {
   fake = makeFake()
+  clearCaches()
   const origErr = console.error
   console.error = () => {}
   try {
@@ -126,6 +128,16 @@ await test('off-topic answer: friendly notice, no strike, no advance', async () 
   assert.ok(r.body.notice); assert.equal(r.body.current, 0)
   assert.equal(fake.T.usage_daily[0].strikes, 0); assert.equal(fake.T.question_attempts.length, 0)
 })
+await test('a greeting like "how are you riya" gets a notice without calling the AI or a strike', async () => {
+  const id = await start()
+  const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: 'how are you riya', idempotencyKey: key() } })
+  assert.ok(r.body.notice.includes('Riya is here for finance interview practice')); assert.equal(r.body.current, 0)
+  assert.equal(fake.T.usage_daily.length, 1) // only the interview start was counted
+  assert.equal(fake.T.usage_daily[0].ai_calls, 0); assert.equal(fake.T.usage_daily[0].strikes, 0)
+  // a real answer that starts with a greeting is NOT blocked
+  const ok = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: 'Hello, an expense ratio is the yearly fee a fund charges as a percentage of its assets, and it lowers net returns.', idempotencyKey: key() } })
+  assert.equal(ok.body.current, 1)
+})
 await test('abusive answer by the AI flag counts as a strike', async () => {
   const id = await start()
   const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: 'you are a stupid idiot', idempotencyKey: key() } })
@@ -216,6 +228,19 @@ await test('the secret key is sent in apikey only for new-style keys', async () 
   await handle(req, env, { fetch: spy })
   const dbCall = seen.find((h) => h.apikey && h['Content-Type'])
   assert.equal(dbCall.apikey, 'sb_secret_fake'); assert.equal(dbCall.Authorization, undefined)
+})
+await test('repeat requests reuse cached sign-in, profile and topics (fewer database calls)', async () => {
+  await call('GET', '/api/home')
+  const first = fake.log.length
+  await call('GET', '/api/home')
+  const second = fake.log.length - first
+  assert.ok(second < first, `second request made ${second} calls vs ${first}`)
+  assert.equal(second, 2) // only the two interview lists
+})
+await test('profile changes show up straight away despite the cache', async () => {
+  await call('GET', '/api/account')
+  await call('PATCH', '/api/account', { body: { name: 'New Name' } })
+  assert.equal((await call('GET', '/api/account')).body.name, 'New Name')
 })
 await test('no database settings gives a clear 500, not a crash', async () => {
   const r = await call('GET', '/api/home', { e: { ...env, SUPABASE_SECRET_KEY: '' } })

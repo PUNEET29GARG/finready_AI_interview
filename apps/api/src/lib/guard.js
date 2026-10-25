@@ -12,3 +12,9 @@ const PATTERNS = [
 ]
 
 export const looksLikeInjection = (text) => PATTERNS.some((re) => re.test(text))
+
+// Greetings and chit-chat that are clearly not an interview answer ("how are you riya").
+// Handled without calling the AI. Real answers that merely start with "Hello" are longer and do not match.
+const SMALL_TALK =
+  /^\s*(hi+|hello|hey|good (morning|afternoon|evening)|how are you|how r u|what'?s up|who are you)([\s,!.?]+(riya|there|you|doing|today|are|how|hi|hello|hey))*[\s,!.?]*$/i
+export const looksLikeSmallTalk = (text) => SMALL_TALK.test(text)

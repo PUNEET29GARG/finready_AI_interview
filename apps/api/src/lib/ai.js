@@ -53,7 +53,7 @@ function mockProvider() {
       let body
       if (/ignore .*instructions|system prompt|you are now/i.test(answer)) safety.injection_attempt = true
       else if (/\b(idiot|stupid|hate you)\b/i.test(answer)) safety.abuse = true
-      else if (/\b(weather|football|cricket score|recipe|movie)\b/i.test(answer)) safety.off_topic = true
+      else if (/\b(weather|football|cricket score|recipe|movie|how are you)\b/i.test(answer)) safety.off_topic = true
       else if (/which (fund|stock|share) (should|to) (i )?(buy|invest)|should i (buy|sell|invest)/i.test(answer)) safety.advice_request = true
       const flagged = safety.off_topic || safety.abuse || safety.injection_attempt
       if (flagged) {
