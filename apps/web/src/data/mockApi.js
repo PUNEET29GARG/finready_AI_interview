@@ -137,6 +137,30 @@ export async function submitAnswer(id, answer, idempotencyKey) {
   return getInterview(id)
 }
 
+// Demo: answer the follow-up question that came with the feedback on question idx.
+const seenFollowKeys = new Set()
+export async function submitFollowUp(id, idx, answer, idempotencyKey) {
+  await wait(700)
+  const run = db.running[id]
+  if (!run) throw fail('NOT_FOUND', 'We could not find this interview.')
+  if (!answer.trim()) throw fail('EMPTY', 'Write or record an answer first.')
+  const fb = run.feedback[idx]
+  if (!fb?.followUp) throw fail('CONFLICT', 'There is no follow-up question to answer here.')
+  if (!seenFollowKeys.has(idempotencyKey)) {
+    seenFollowKeys.add(idempotencyKey)
+    fb.followUpResult = {
+      question: fb.followUp,
+      answer,
+      correctness: 'This is a demo reviewer, so it cannot judge whether the answer is correct.',
+      wentWell: ['You gave a concrete example (demo feedback).'],
+      stronger: ['Say why the example matters for the interviewer (demo feedback).'],
+      modelExplanation: '(Demo reviewer) A strong answer gives one clear example and links it back to the main idea.',
+      communicationNote: '',
+    }
+  }
+  return getInterview(id)
+}
+
 export async function listHistory(filter = 'all') {
   await wait()
   const key = { completed: 'completed', in_progress: 'in_progress' }[filter]

@@ -1,51 +1,638 @@
 {
-  "_note": "STARTER SET. Every question needs review by a finance expert before real learners use it (DEC-061). Key points are grounding hints for the AI, not model answers. Tax rates and thresholds change, so the notes avoid numbers on purpose.",
+  "_note": "STARTER SET. DRAFT expert answers, tips and common mistakes were written by an AI assistant, not by a finance expert. Every question needs expert review before real learners use it (DEC-061). Key points are grounding hints. Tax rules and thresholds change, so the notes avoid numbers on purpose.",
   "fs": [
-    { "q": "How do the three financial statements connect?", "kp": ["Net profit from the profit and loss statement flows into retained earnings on the balance sheet", "The cash flow statement starts from net profit and adjusts for non-cash items and working capital changes", "Closing cash on the cash flow statement equals the cash on the balance sheet"] },
-    { "q": "Why can a profitable company run out of cash?", "kp": ["Profit is measured on an accrual basis, not when cash moves", "Receivables and inventory tie up cash", "Capital spending and loan repayments are not expenses in the profit and loss statement", "Fast growth needs extra working capital"] },
-    { "q": "What does negative working capital tell you?", "kp": ["Current liabilities are larger than current assets", "It can be normal for businesses that collect cash before paying suppliers, such as large retailers", "It can also signal liquidity stress, so context matters"] },
-    { "q": "How does depreciation affect the three financial statements?", "kp": ["It lowers profit in the profit and loss statement as a non-cash expense", "It reduces the carrying value of the asset on the balance sheet", "It is added back in cash flow from operations", "It lowers tax, which is the tax shield effect"] },
-    { "q": "What is the difference between revenue and cash from operations?", "kp": ["Revenue is recognised when earned, not when cash is received", "Cash from operations reflects actual cash received and paid", "Differences come from receivables, payables, inventory and non-cash items"] },
-    { "q": "What is EBITDA and what are its limitations?", "kp": ["Earnings before interest, tax, depreciation and amortisation", "Used as a rough measure of operating profitability", "Ignores capital spending, working capital and debt payments", "It is not a cash flow measure"] }
+    {
+      "q": "How do the three financial statements connect?",
+      "kp": [
+        "Net profit from the profit and loss statement flows into retained earnings on the balance sheet",
+        "The cash flow statement starts from net profit and adjusts for non-cash items and working capital changes",
+        "Closing cash on the cash flow statement equals the cash on the balance sheet"
+      ],
+      "expert": "The three statements are linked through net profit and cash. Net profit from the profit and loss statement flows into retained earnings on the balance sheet. The cash flow statement starts from net profit, adjusts for non-cash items such as depreciation and for changes in working capital, and arrives at the change in cash. That closing cash is the cash line on the balance sheet, which is how the balance sheet stays in balance.",
+      "tips": [
+        "Follow one number: start with net profit and trace it through all three statements.",
+        "Mention that the balance sheet must balance. It is how you check your links."
+      ],
+      "mistakes": [
+        "Saying the three statements are independent of each other.",
+        "Forgetting that net profit goes into retained earnings."
+      ]
+    },
+    {
+      "q": "Why can a profitable company run out of cash?",
+      "kp": [
+        "Profit is measured on an accrual basis, not when cash moves",
+        "Receivables and inventory tie up cash",
+        "Capital spending and loan repayments are not expenses in the profit and loss statement",
+        "Fast growth needs extra working capital"
+      ],
+      "expert": "Profit is measured when revenue is earned and costs are incurred, not when cash moves. A profitable company can still run short of cash if customers pay late and receivables grow, if it builds up inventory, if it spends cash on equipment or repays loans (neither is an expense in the profit and loss statement), or if fast growth needs more working capital than the business generates.",
+      "tips": [
+        "Use a simple example: a sale on credit shows as profit today but the cash arrives later.",
+        "Give two or three causes, not just one."
+      ],
+      "mistakes": [
+        "Saying profit and cash are the same thing.",
+        "Mentioning only one cause."
+      ]
+    },
+    {
+      "q": "What does negative working capital tell you?",
+      "kp": [
+        "Current liabilities are larger than current assets",
+        "It can be normal for businesses that collect cash before paying suppliers, such as large retailers",
+        "It can also signal liquidity stress, so context matters"
+      ],
+      "expert": "Negative working capital means current liabilities are higher than current assets. It can be healthy for businesses that collect cash from customers before they pay suppliers, such as large retailers or subscription businesses, because customers effectively fund operations. It can also be a warning sign of a liquidity problem if the company struggles to meet short-term obligations. You judge it by the business model and the cash flow.",
+      "tips": [
+        "Say it depends, then give one healthy case and one worrying case.",
+        "Compare how quickly the business collects cash with how quickly it pays."
+      ],
+      "mistakes": [
+        "Saying negative working capital is always bad.",
+        "Saying it is always good."
+      ]
+    },
+    {
+      "q": "How does depreciation affect the three financial statements?",
+      "kp": [
+        "It lowers profit in the profit and loss statement as a non-cash expense",
+        "It reduces the carrying value of the asset on the balance sheet",
+        "It is added back in cash flow from operations",
+        "It lowers tax, which is the tax shield effect"
+      ],
+      "expert": "Depreciation is a non-cash expense that spreads the cost of an asset over its useful life. In the profit and loss statement it reduces profit, and so reduces tax. On the balance sheet it reduces the book value of the asset. In the cash flow statement it is added back in cash flow from operations, because no cash left the business when it was recorded.",
+      "tips": [
+        "Cover all three statements in order: profit and loss, balance sheet, cash flow.",
+        "Mention the tax benefit. It shows depth."
+      ],
+      "mistakes": [
+        "Saying depreciation reduces cash.",
+        "Forgetting the add-back in the cash flow statement."
+      ]
+    },
+    {
+      "q": "What is the difference between revenue and cash from operations?",
+      "kp": [
+        "Revenue is recognised when earned, not when cash is received",
+        "Cash from operations reflects actual cash received and paid",
+        "Differences come from receivables, payables, inventory and non-cash items"
+      ],
+      "expert": "Revenue is recognised when a sale is earned, even if the customer has not paid yet. Cash from operations shows the cash actually received and paid in running the business. They differ because of changes in receivables, payables and inventory, and because of non-cash items such as depreciation. A company with growing revenue but weak operating cash flow may be struggling to collect payment.",
+      "tips": [
+        "Give a one-line example, such as a sale on credit.",
+        "Say why the gap matters to an analyst: it tells you about the quality of earnings."
+      ],
+      "mistakes": [
+        "Treating revenue and cash received as the same.",
+        "Not explaining why they differ."
+      ]
+    },
+    {
+      "q": "What is EBITDA and what are its limitations?",
+      "kp": [
+        "Earnings before interest, tax, depreciation and amortisation",
+        "Used as a rough measure of operating profitability",
+        "Ignores capital spending, working capital and debt payments",
+        "It is not a cash flow measure"
+      ],
+      "expert": "EBITDA is earnings before interest, tax, depreciation and amortisation. It is a quick way to compare the operating performance of companies without the effect of financing choices, tax rates and asset accounting. Its limits: it ignores the money needed to keep assets running (capital spending), changes in working capital and debt payments, so it is not cash flow and can flatter capital-heavy businesses.",
+      "tips": [
+        "Define it, then give at least one limitation.",
+        "Say it is a comparison tool and not a cash measure."
+      ],
+      "mistakes": [
+        "Calling EBITDA a cash flow measure.",
+        "Not mentioning any limitation."
+      ]
+    }
   ],
   "eq": [
-    { "q": "What happens in an IPO, step by step?", "kp": ["Company appoints merchant bankers and files a draft offer document with SEBI", "SEBI reviews and gives observations", "Price band is set and investors bid during the issue period", "Shares are allotted and then listed on the stock exchanges", "Issue can be fresh shares, an offer for sale, or both"] },
-    { "q": "What does a stock market index measure?", "kp": ["Tracks the performance of a basket of stocks", "Usually weighted by free-float market capitalisation", "Acts as a benchmark for the market or a sector, for example Nifty 50 or Sensex"] },
-    { "q": "What is the difference between the primary and the secondary market?", "kp": ["Primary market: new securities are issued and the money goes to the issuer", "Secondary market: investors trade existing securities and the money goes to the seller", "Secondary market gives liquidity and price discovery"] },
-    { "q": "What is market capitalisation and how are companies grouped by it?", "kp": ["Share price multiplied by the number of shares outstanding", "Companies are grouped as large, mid and small cap by rank of market capitalisation", "Larger companies are generally more liquid and less volatile, but this is not guaranteed"] },
-    { "q": "What are a depository and a demat account?", "kp": ["A depository such as NSDL or CDSL holds securities in electronic form", "A demat account is opened through a depository participant", "It removes the need for paper share certificates and enables smooth settlement"] },
-    { "q": "What is the difference between a bull market and a bear market, and what drives them?", "kp": ["Bull market: prices rising over a sustained period; bear market: prices falling, often described as a fall of around 20 percent", "Drivers include economic growth, company earnings, interest rates, liquidity and investor sentiment"] }
+    {
+      "q": "What happens in an IPO, step by step?",
+      "kp": [
+        "Company appoints merchant bankers and files a draft offer document with SEBI",
+        "SEBI reviews and gives observations",
+        "Price band is set and investors bid during the issue period",
+        "Shares are allotted and then listed on the stock exchanges",
+        "Issue can be fresh shares, an offer for sale, or both"
+      ],
+      "expert": "In an IPO a company offers shares to the public for the first time. It appoints merchant bankers, prepares an offer document and files a draft with SEBI. After SEBI's observations the company sets a price band and opens the issue for bids. Shares are then allotted to successful bidders and listed on the stock exchanges. The money can come from a fresh issue, which goes to the company, or an offer for sale, where existing shareholders sell and the company receives nothing.",
+      "tips": [
+        "Use the order: file, approve, price, bid, allot, list.",
+        "Mention fresh issue versus offer for sale."
+      ],
+      "mistakes": [
+        "Skipping the regulator's role.",
+        "Saying all IPO money always goes to the company."
+      ]
+    },
+    {
+      "q": "What does a stock market index measure?",
+      "kp": [
+        "Tracks the performance of a basket of stocks",
+        "Usually weighted by free-float market capitalisation",
+        "Acts as a benchmark for the market or a sector, for example Nifty 50 or Sensex"
+      ],
+      "expert": "A stock market index tracks the performance of a chosen basket of stocks and acts as a benchmark for the market or a sector. Well-known examples are the Nifty 50 and the Sensex. Most are weighted by free-float market capitalisation, so larger companies move the index more. Investors compare their returns with an index, and index funds copy it.",
+      "tips": [
+        "Name one real index and what it covers.",
+        "Mention weighting. It shows you know it is not a simple average."
+      ],
+      "mistakes": [
+        "Saying an index is just the average of share prices.",
+        "Saying it measures a single company."
+      ]
+    },
+    {
+      "q": "What is the difference between the primary and the secondary market?",
+      "kp": [
+        "Primary market: new securities are issued and the money goes to the issuer",
+        "Secondary market: investors trade existing securities and the money goes to the seller",
+        "Secondary market gives liquidity and price discovery"
+      ],
+      "expert": "In the primary market, companies issue new securities and the money goes to the issuer, for example in an IPO. In the secondary market, investors trade existing securities with each other on exchanges, and the money goes to the selling investor, not the company. The secondary market gives liquidity and price discovery, which is what makes investors willing to buy in the primary market.",
+      "tips": [
+        "Say who receives the money in each case.",
+        "Link the two: liquidity in the secondary market supports the primary market."
+      ],
+      "mistakes": [
+        "Saying the company gets the money when shares trade on the exchange.",
+        "Mixing up which market an IPO belongs to."
+      ]
+    },
+    {
+      "q": "What is market capitalisation and how are companies grouped by it?",
+      "kp": [
+        "Share price multiplied by the number of shares outstanding",
+        "Companies are grouped as large, mid and small cap by rank of market capitalisation",
+        "Larger companies are generally more liquid and less volatile, but this is not guaranteed"
+      ],
+      "expert": "Market capitalisation is the share price multiplied by the number of shares outstanding. It is the market's value of a company's equity. Companies are grouped as large, mid or small cap by their rank in market capitalisation, and the groups tend to differ in size, liquidity and volatility, though there are exceptions. Market cap is the value of equity only, not of the whole business, because it ignores debt.",
+      "tips": [
+        "Give the formula first.",
+        "Mention that market cap is not the same as enterprise value."
+      ],
+      "mistakes": [
+        "Confusing market cap with company turnover.",
+        "Saying large caps can never fall."
+      ]
+    },
+    {
+      "q": "What are a depository and a demat account?",
+      "kp": [
+        "A depository such as NSDL or CDSL holds securities in electronic form",
+        "A demat account is opened through a depository participant",
+        "It removes the need for paper share certificates and enables smooth settlement"
+      ],
+      "expert": "A depository, such as NSDL or CDSL, holds securities in electronic form. Investors open a demat account through a depository participant, usually a broker or bank, and their shares are held there instead of as paper certificates. This makes trading and settlement faster, safer and cheaper, and removes the risk of loss, theft and forgery of certificates.",
+      "tips": [
+        "Compare it with a bank that holds your money, but for shares.",
+        "Name both depositories."
+      ],
+      "mistakes": [
+        "Saying the stock exchange holds the shares.",
+        "Confusing a demat account with a trading account."
+      ]
+    },
+    {
+      "q": "What is the difference between a bull market and a bear market, and what drives them?",
+      "kp": [
+        "Bull market: prices rising over a sustained period; bear market: prices falling, often described as a fall of around 20 percent",
+        "Drivers include economic growth, company earnings, interest rates, liquidity and investor sentiment"
+      ],
+      "expert": "A bull market is a sustained period of rising prices and optimism. A bear market is a sustained fall, often described as a drop of about 20 percent or more from a recent high. Drivers include economic growth, company earnings, interest rates, liquidity in the system and investor sentiment. The labels describe trends and do not predict what comes next.",
+      "tips": [
+        "Give at least two drivers.",
+        "Avoid predicting the market. Interviewers dislike it."
+      ],
+      "mistakes": [
+        "Saying a bull market means every stock rises.",
+        "Giving no drivers."
+      ]
+    }
   ],
   "mf": [
-    { "q": "What is the difference between an open-ended and a close-ended mutual fund?", "kp": ["Open-ended funds let investors buy and redeem units at any time at NAV and have no fixed maturity", "Close-ended funds have a fixed tenure and units are bought during the new fund offer", "Close-ended units are listed on an exchange, so investors usually exit by selling to another investor", "Liquidity is the key trade-off"] },
-    { "q": "Why might an investor choose a close-ended fund over an open-ended one?", "kp": ["The manager is not forced to meet redemptions, so can hold less liquid investments", "A fixed horizon encourages discipline", "Trade-offs: limited liquidity and units may trade at a discount to NAV"] },
-    { "q": "What is an expense ratio, and how does it affect a mutual fund investor's returns?", "kp": ["Yearly fee charged by the fund as a percentage of assets under management", "It is deducted from the fund's assets, so NAV already reflects it", "A higher ratio lowers net returns, and the effect compounds over long periods"] },
-    { "q": "How is a mutual fund's NAV calculated each day?", "kp": ["Total value of the fund's assets minus liabilities, divided by units outstanding", "NAV is declared once a day after markets close", "Investors transact at NAV, not at a market price (for open-ended funds)"] },
-    { "q": "What is the difference between a direct plan and a regular plan?", "kp": ["Both invest in the same portfolio", "Regular plans include distributor commission in the expense ratio; direct plans do not", "So direct plans have a lower expense ratio and a higher NAV"] },
-    { "q": "What is a SIP and why do investors use it?", "kp": ["Systematic Investment Plan: investing a fixed amount at regular intervals", "Builds discipline and spreads purchases across market levels (rupee cost averaging)", "It does not guarantee returns or protect against losses"] }
+    {
+      "q": "What is the difference between an open-ended and a close-ended mutual fund?",
+      "kp": [
+        "Open-ended funds let investors buy and redeem units at any time at NAV and have no fixed maturity",
+        "Close-ended funds have a fixed tenure and units are bought during the new fund offer",
+        "Close-ended units are listed on an exchange, so investors usually exit by selling to another investor",
+        "Liquidity is the key trade-off"
+      ],
+      "expert": "An open-ended fund accepts new money and redeems units on any business day at the NAV, and has no fixed maturity. A close-ended fund has a fixed tenure. Units are bought during the new fund offer and are then normally listed on an exchange, so investors usually exit by selling to another investor, sometimes at a price different from NAV. The key trade-off is liquidity and flexibility versus the manager's freedom to invest for a fixed period.",
+      "tips": [
+        "Start with the one big difference: when you can enter and exit.",
+        "Mention listing, and that close-ended units can trade at a discount to NAV."
+      ],
+      "mistakes": [
+        "Saying there is no difference.",
+        "Saying close-ended funds can never be sold."
+      ]
+    },
+    {
+      "q": "Why might an investor choose a close-ended fund over an open-ended one?",
+      "kp": [
+        "The manager is not forced to meet redemptions, so can hold less liquid investments",
+        "A fixed horizon encourages discipline",
+        "Trade-offs: limited liquidity and units may trade at a discount to NAV"
+      ],
+      "expert": "Because investors cannot redeem during the tenure, the manager does not need to keep cash for redemptions and can invest in less liquid assets for a fixed horizon. The fixed term can also help an investor stay invested. The trade-offs are that exit depends on finding a buyer on the exchange, and the units may trade at a discount to NAV.",
+      "tips": [
+        "Give one benefit for the manager and one for the investor.",
+        "Always state the trade-off, which is limited liquidity."
+      ],
+      "mistakes": [
+        "Saying close-ended funds are less risky just because they have a fixed term.",
+        "Ignoring the liquidity limits."
+      ]
+    },
+    {
+      "q": "What is an expense ratio, and how does it affect a mutual fund investor's returns?",
+      "kp": [
+        "Yearly fee charged by the fund as a percentage of assets under management",
+        "It is deducted from the fund's assets, so NAV already reflects it",
+        "A higher ratio lowers net returns, and the effect compounds over long periods"
+      ],
+      "expert": "The expense ratio is the yearly fee a mutual fund charges, as a percentage of its assets, to cover management, administration and distribution costs. It is deducted from the fund's assets, so the NAV already reflects it and investors do not pay it separately. A higher ratio lowers net returns, and because it repeats every year the effect compounds over a long period.",
+      "tips": [
+        "Add a small numeric example, such as 1 percent versus 2 percent over many years.",
+        "Say it is already inside the NAV."
+      ],
+      "mistakes": [
+        "Calling it a one-time charge.",
+        "Saying the investor pays it directly each year."
+      ]
+    },
+    {
+      "q": "How is a mutual fund's NAV calculated each day?",
+      "kp": [
+        "Total value of the fund's assets minus liabilities, divided by units outstanding",
+        "NAV is declared once a day after markets close",
+        "Investors transact at NAV, not at a market price (for open-ended funds)"
+      ],
+      "expert": "NAV, the net asset value per unit, is the total value of the fund's assets minus its liabilities, divided by the number of units outstanding. It is calculated at the end of each business day using closing prices. Investors buy and redeem open-ended units at NAV, so it is the price per unit, though a low or high NAV does not tell you whether a fund is cheap or expensive.",
+      "tips": [
+        "Say the formula in words.",
+        "Say NAV is declared once a day."
+      ],
+      "mistakes": [
+        "Saying NAV changes every second like a share price.",
+        "Saying a low NAV means a cheap fund."
+      ]
+    },
+    {
+      "q": "What is the difference between a direct plan and a regular plan?",
+      "kp": [
+        "Both invest in the same portfolio",
+        "Regular plans include distributor commission in the expense ratio; direct plans do not",
+        "So direct plans have a lower expense ratio and a higher NAV"
+      ],
+      "expert": "Both plans invest in the same portfolio with the same manager. A regular plan includes a commission paid to a distributor, built into a higher expense ratio. A direct plan is bought straight from the fund house with no distributor commission, so it has a lower expense ratio and, over time, a higher NAV and returns. A regular plan may suit someone who values a distributor's advice and service.",
+      "tips": [
+        "Say the portfolio is identical.",
+        "Give a fair view: direct is cheaper, regular includes advice."
+      ],
+      "mistakes": [
+        "Saying direct plans invest in riskier stocks.",
+        "Saying direct plans have a different manager."
+      ]
+    },
+    {
+      "q": "What is a SIP and why do investors use it?",
+      "kp": [
+        "Systematic Investment Plan: investing a fixed amount at regular intervals",
+        "Builds discipline and spreads purchases across market levels (rupee cost averaging)",
+        "It does not guarantee returns or protect against losses"
+      ],
+      "expert": "A Systematic Investment Plan lets an investor put a fixed amount into a fund at regular intervals, such as every month. It builds discipline and spreads purchases over time, so more units are bought when prices are low and fewer when they are high. This is called rupee cost averaging. It does not guarantee profit or protect against loss, and it is a way of investing, not a type of fund.",
+      "tips": [
+        "Say SIP is a method, not a product.",
+        "Never promise returns."
+      ],
+      "mistakes": [
+        "Saying SIPs guarantee returns.",
+        "Treating SIP as a type of mutual fund."
+      ]
+    }
   ],
   "aif": [
-    { "q": "What are the three categories of AIFs?", "kp": ["Category I: invests in start-ups, small businesses, infrastructure and other socially or economically desirable areas", "Category II: private equity and debt funds that do not use leverage beyond day-to-day needs", "Category III: hedge-fund style funds that trade for short-term returns and may use leverage or derivatives"] },
-    { "q": "How is PMS different from a mutual fund?", "kp": ["PMS holds securities directly in the investor's own demat account; a mutual fund pools money into units", "PMS can be customised for the investor", "PMS has a much higher minimum investment set by SEBI", "Mutual funds are more tightly standardised and accessible"] },
-    { "q": "Who can invest in an AIF and what are the typical entry requirements?", "kp": ["AIFs are privately pooled funds regulated by SEBI under the AIF regulations", "They have a high minimum commitment per investor", "They suit investors who can accept illiquidity and higher risk"] },
-    { "q": "What is the difference between discretionary and non-discretionary PMS?", "kp": ["Discretionary: the manager decides and executes on the client's behalf", "Non-discretionary: the client approves each decision", "Advisory: the provider only advises and the client executes"] },
-    { "q": "How do fees in AIFs and PMS typically work?", "kp": ["Management fee on assets plus possible performance fee", "Performance fees often use a hurdle rate or high-water mark", "Fees reduce net returns, so compare them after fees"] },
-    { "q": "What are the main risks of investing in an AIF?", "kp": ["Illiquidity and lock-in periods", "Concentration in few investments", "Harder valuation and less public information", "Use of leverage in some categories"] }
+    {
+      "q": "What are the three categories of AIFs?",
+      "kp": [
+        "Category I: invests in start-ups, small businesses, infrastructure and other socially or economically desirable areas",
+        "Category II: private equity and debt funds that do not use leverage beyond day-to-day needs",
+        "Category III: hedge-fund style funds that trade for short-term returns and may use leverage or derivatives"
+      ],
+      "expert": "AIFs are privately pooled investment vehicles regulated by SEBI, in three categories. Category I invests in start-ups, small and medium businesses, infrastructure and other areas considered socially or economically desirable. Category II covers funds such as private equity and debt funds that do not use leverage beyond day-to-day needs. Category III includes hedge-fund style funds that trade for short-term returns and can use leverage and derivatives.",
+      "tips": [
+        "Remember it as: I for impact and growth, II for private equity and debt, III for trading strategies.",
+        "Mention that SEBI regulates them."
+      ],
+      "mistakes": [
+        "Mixing up Category II and Category III.",
+        "Saying AIFs are open to small retail amounts."
+      ]
+    },
+    {
+      "q": "How is PMS different from a mutual fund?",
+      "kp": [
+        "PMS holds securities directly in the investor's own demat account; a mutual fund pools money into units",
+        "PMS can be customised for the investor",
+        "PMS has a much higher minimum investment set by SEBI",
+        "Mutual funds are more tightly standardised and accessible"
+      ],
+      "expert": "In a portfolio management service the manager buys securities directly in the investor's own demat account, so the investor owns the actual shares and the portfolio can be customised. A mutual fund pools many investors' money into units, and everyone holds the same portfolio. PMS requires a much higher minimum investment set by SEBI, while mutual funds are standardised and accessible with small amounts.",
+      "tips": [
+        "Say who holds the securities in each case.",
+        "Mention the minimum investment difference."
+      ],
+      "mistakes": [
+        "Saying PMS and mutual funds are the same.",
+        "Saying PMS issues units."
+      ]
+    },
+    {
+      "q": "Who can invest in an AIF and what are the typical entry requirements?",
+      "kp": [
+        "AIFs are privately pooled funds regulated by SEBI under the AIF regulations",
+        "They have a high minimum commitment per investor",
+        "They suit investors who can accept illiquidity and higher risk"
+      ],
+      "expert": "AIFs are meant for investors who can accept higher risk and long lock-ins. SEBI sets a high minimum commitment per investor, so they suit wealthier investors and institutions, not small retail investors. The exact minimum and eligibility rules can change, so check the latest SEBI rules.",
+      "tips": [
+        "Say the rules change and that you would check the latest.",
+        "Mention risk and illiquidity."
+      ],
+      "mistakes": [
+        "Stating a minimum amount with certainty without checking.",
+        "Saying anyone can invest small amounts."
+      ]
+    },
+    {
+      "q": "What is the difference between discretionary and non-discretionary PMS?",
+      "kp": [
+        "Discretionary: the manager decides and executes on the client's behalf",
+        "Non-discretionary: the client approves each decision",
+        "Advisory: the provider only advises and the client executes"
+      ],
+      "expert": "In discretionary PMS the manager takes and carries out investment decisions on the client's behalf within the agreed mandate. In non-discretionary PMS the manager advises and the client approves each decision before it is carried out. In an advisory service the provider only gives advice and the client places the trades.",
+      "tips": [
+        "Compare by who makes the final decision.",
+        "Name all three types if you can."
+      ],
+      "mistakes": [
+        "Saying non-discretionary means the manager decides.",
+        "Mixing up PMS and advisory."
+      ]
+    },
+    {
+      "q": "How do fees in AIFs and PMS typically work?",
+      "kp": [
+        "Management fee on assets plus possible performance fee",
+        "Performance fees often use a hurdle rate or high-water mark",
+        "Fees reduce net returns, so compare them after fees"
+      ],
+      "expert": "AIFs and PMS usually charge a management fee on assets and may also charge a performance fee. Performance fees often apply only above a hurdle rate, or above the portfolio's previous highest value, called a high-water mark. Some providers use fixed fees, some profit sharing and some a mix. Fees reduce net returns, so investors should compare returns after fees.",
+      "tips": [
+        "Explain hurdle rate and high-water mark in one line each.",
+        "Say you would compare after-fee returns."
+      ],
+      "mistakes": [
+        "Mentioning only one fee type.",
+        "Ignoring the effect of fees on returns."
+      ]
+    },
+    {
+      "q": "What are the main risks of investing in an AIF?",
+      "kp": [
+        "Illiquidity and lock-in periods",
+        "Concentration in few investments",
+        "Harder valuation and less public information",
+        "Use of leverage in some categories"
+      ],
+      "expert": "The main risks are illiquidity and lock-in periods, so money cannot be taken out quickly; concentration in a few investments; harder valuation and less public information than for listed funds; and, in some categories, leverage, which magnifies losses. Investors also depend heavily on the manager's skill, so they should check the track record and fees.",
+      "tips": [
+        "Group the risks: liquidity, concentration, valuation, leverage.",
+        "End with how you would manage them, such as diversification and due diligence."
+      ],
+      "mistakes": [
+        "Saying AIFs are safe because they are regulated.",
+        "Listing only market risk."
+      ]
+    }
   ],
   "val": [
-    { "q": "Walk me through a DCF valuation.", "kp": ["Forecast free cash flows for an explicit period", "Choose a discount rate, usually WACC for firm cash flows", "Estimate a terminal value", "Discount everything to present value to get enterprise value", "Subtract net debt to reach equity value"] },
-    { "q": "When would you prefer valuation multiples to a DCF?", "kp": ["When good comparable listed peers exist", "For a quick market-based cross-check", "When future cash flows are very hard to forecast", "Caveat: multiples are only as good as the peer set"] },
-    { "q": "What is WACC and why does it matter?", "kp": ["Weighted average of cost of equity and after-tax cost of debt, weighted by capital structure", "It is the discount rate for cash flows to all capital providers", "Small changes in WACC change the valuation a lot"] },
-    { "q": "What is the difference between enterprise value and equity value?", "kp": ["Enterprise value is the value of the operating business to all capital providers", "Roughly: market capitalisation plus net debt plus other claims such as minorities and preference capital", "Equity value is what belongs to shareholders after debt"] },
-    { "q": "Which common valuation multiples are used and when does each fit?", "kp": ["P/E for profitable, stable companies", "EV/EBITDA to compare companies with different debt levels", "P/B often for banks and financial companies", "EV/Sales for companies that are not yet profitable, with care"] },
-    { "q": "What drives terminal value and why is it so sensitive?", "kp": ["Long-term growth rate and the discount rate", "Terminal value is often a large share of total DCF value", "Small changes in assumptions move the result a lot, so run a sensitivity analysis"] }
+    {
+      "q": "Walk me through a DCF valuation.",
+      "kp": [
+        "Forecast free cash flows for an explicit period",
+        "Choose a discount rate, usually WACC for firm cash flows",
+        "Estimate a terminal value",
+        "Discount everything to present value to get enterprise value",
+        "Subtract net debt to reach equity value"
+      ],
+      "expert": "A discounted cash flow valuation estimates what a business is worth today from the cash it is expected to generate. Forecast free cash flows for an explicit period. Choose a discount rate, usually the weighted average cost of capital for firm-level cash flows. Estimate a terminal value for the years after the forecast. Discount everything to present value to get enterprise value, then subtract net debt to reach equity value.",
+      "tips": [
+        "Use the steps in order.",
+        "Say the result depends on assumptions, so you test sensitivity."
+      ],
+      "mistakes": [
+        "Forgetting the terminal value.",
+        "Skipping the step from enterprise value to equity value."
+      ]
+    },
+    {
+      "q": "When would you prefer valuation multiples to a DCF?",
+      "kp": [
+        "When good comparable listed peers exist",
+        "For a quick market-based cross-check",
+        "When future cash flows are very hard to forecast",
+        "Caveat: multiples are only as good as the peer set"
+      ],
+      "expert": "Multiples value a company relative to similar listed companies, for example price to earnings or EV to EBITDA. They are quick, based on market prices, and useful when good comparable companies exist or when future cash flows are hard to forecast. Their weakness is that they are only as good as the peer set and can carry the market's over- or under-pricing. A DCF reflects the company's own fundamentals, so many analysts use both.",
+      "tips": [
+        "Say both have uses, then say when each fits.",
+        "Mention the quality of comparable companies."
+      ],
+      "mistakes": [
+        "Saying one method is always better.",
+        "Using peers that are very different."
+      ]
+    },
+    {
+      "q": "What is WACC and why does it matter?",
+      "kp": [
+        "Weighted average of cost of equity and after-tax cost of debt, weighted by capital structure",
+        "It is the discount rate for cash flows to all capital providers",
+        "Small changes in WACC change the valuation a lot"
+      ],
+      "expert": "WACC is the weighted average cost of capital: the cost of equity and the after-tax cost of debt, weighted by how much of the company's funding comes from each. It represents the return all capital providers require, and it is the usual discount rate for firm-level free cash flows. Small changes in WACC change the valuation a lot, so it is worth testing a range.",
+      "tips": [
+        "Say after-tax cost of debt.",
+        "Explain why it is the discount rate."
+      ],
+      "mistakes": [
+        "Using the pre-tax cost of debt.",
+        "Saying WACC is just the interest rate."
+      ]
+    },
+    {
+      "q": "What is the difference between enterprise value and equity value?",
+      "kp": [
+        "Enterprise value is the value of the operating business to all capital providers",
+        "Roughly: market capitalisation plus net debt plus other claims such as minorities and preference capital",
+        "Equity value is what belongs to shareholders after debt"
+      ],
+      "expert": "Enterprise value is the value of the operating business to all capital providers. Roughly, it is market capitalisation plus net debt plus other claims such as minority interests and preference capital. Equity value is what belongs to shareholders after debt and other claims. To go from enterprise value to equity value, subtract net debt and other claims.",
+      "tips": [
+        "Write the bridge in words: enterprise value minus net debt gives equity value.",
+        "Say why EV helps compare companies with different debt."
+      ],
+      "mistakes": [
+        "Treating them as the same number.",
+        "Adding cash in net debt instead of subtracting it."
+      ]
+    },
+    {
+      "q": "Which common valuation multiples are used and when does each fit?",
+      "kp": [
+        "P/E for profitable, stable companies",
+        "EV/EBITDA to compare companies with different debt levels",
+        "P/B often for banks and financial companies",
+        "EV/Sales for companies that are not yet profitable, with care"
+      ],
+      "expert": "Common multiples include price to earnings for profitable, stable companies; EV to EBITDA to compare companies with different debt levels; price to book, often for banks and financial companies; and EV to sales for companies that are not yet profitable, used with care. The right multiple depends on the industry and the stage of the company, and comparing very different businesses misleads.",
+      "tips": [
+        "Match each multiple to a situation.",
+        "Mention that banks are usually looked at with price to book."
+      ],
+      "mistakes": [
+        "Using P/E for a company with losses.",
+        "Using EV/EBITDA for a bank."
+      ]
+    },
+    {
+      "q": "What drives terminal value and why is it so sensitive?",
+      "kp": [
+        "Long-term growth rate and the discount rate",
+        "Terminal value is often a large share of total DCF value",
+        "Small changes in assumptions move the result a lot, so run a sensitivity analysis"
+      ],
+      "expert": "Terminal value captures the value of the business beyond the forecast period, usually from a long-term growth rate or an exit multiple. It often makes up a large share of the total DCF value, and small changes in the growth rate or discount rate move it a lot. That is why analysts keep the growth rate realistic, below the long-term growth of the economy, and run a sensitivity analysis.",
+      "tips": [
+        "Say it is often most of the value.",
+        "Mention sensitivity analysis."
+      ],
+      "mistakes": [
+        "Using a growth rate higher than the economy can sustain.",
+        "Ignoring how big a share terminal value is."
+      ]
+    }
   ],
   "tax": [
-    { "q": "What is the difference between direct and indirect tax?", "kp": ["Direct tax is paid by the person on whom it is levied, for example income tax", "Indirect tax is collected through the price of goods or services, for example GST", "Burden can be passed on in indirect tax but not in direct tax"] },
-    { "q": "How is capital gains tax worked out?", "kp": ["Gain is sale price minus cost of acquisition and expenses", "Short-term or long-term depends on the asset type and how long it was held", "Rates and rules depend on the asset class and current law, so check the latest rules"] },
-    { "q": "What is GST and what is input tax credit?", "kp": ["Destination-based indirect tax on supply of goods and services", "Input tax credit lets a business set off tax paid on inputs against tax on its sales", "It avoids tax on tax (cascading)"] },
-    { "q": "What is TDS and why is it used?", "kp": ["Tax deducted at source by the payer at the time of payment", "It collects tax close to when income arises and is deposited with the government", "The deducted amount is credited to the recipient and can be claimed against their tax"] },
-    { "q": "What is the difference between tax avoidance and tax evasion?", "kp": ["Avoidance uses legal provisions to reduce tax", "Evasion is illegal concealment or misreporting", "Anti-avoidance rules exist to stop abusive arrangements"] },
-    { "q": "What is advance tax?", "kp": ["Tax paid in instalments during the year as income is earned", "Applies when expected tax liability crosses a threshold", "Interest can apply for shortfall or delay"] }
+    {
+      "q": "What is the difference between direct and indirect tax?",
+      "kp": [
+        "Direct tax is paid by the person on whom it is levied, for example income tax",
+        "Indirect tax is collected through the price of goods or services, for example GST",
+        "Burden can be passed on in indirect tax but not in direct tax"
+      ],
+      "expert": "Direct tax is paid by the person or company on whom it is levied, and the burden cannot be shifted, for example income tax. Indirect tax is collected through the price of goods and services and is borne by the end consumer, with businesses collecting it and passing it to the government, for example GST.",
+      "tips": [
+        "Give one example of each.",
+        "Say who bears the burden."
+      ],
+      "mistakes": [
+        "Calling GST a direct tax.",
+        "Not saying who bears the burden."
+      ]
+    },
+    {
+      "q": "How is capital gains tax worked out?",
+      "kp": [
+        "Gain is sale price minus cost of acquisition and expenses",
+        "Short-term or long-term depends on the asset type and how long it was held",
+        "Rates and rules depend on the asset class and current law, so check the latest rules"
+      ],
+      "expert": "Capital gain is the profit from selling a capital asset: the sale price minus the cost of acquisition and the expenses of selling. Whether it is short term or long term depends on the type of asset and how long it was held, and the tax rate and rules depend on the asset class and the law at the time. Because rates and holding periods change, check the latest rules.",
+      "tips": [
+        "Give the formula, then say the rules change.",
+        "Do not quote rates from memory."
+      ],
+      "mistakes": [
+        "Quoting a rate with certainty without checking.",
+        "Ignoring the holding period."
+      ]
+    },
+    {
+      "q": "What is GST and what is input tax credit?",
+      "kp": [
+        "Destination-based indirect tax on supply of goods and services",
+        "Input tax credit lets a business set off tax paid on inputs against tax on its sales",
+        "It avoids tax on tax (cascading)"
+      ],
+      "expert": "GST is a destination-based indirect tax on the supply of goods and services. Input tax credit lets a business reduce the GST it owes on its sales by the GST it already paid on its inputs, so tax is paid only on the value added at each stage. This avoids tax on tax, called cascading.",
+      "tips": [
+        "Use a simple chain: manufacturer, wholesaler, retailer.",
+        "Mention value addition."
+      ],
+      "mistakes": [
+        "Saying the business bears all the GST it pays on inputs.",
+        "Not explaining cascading."
+      ]
+    },
+    {
+      "q": "What is TDS and why is it used?",
+      "kp": [
+        "Tax deducted at source by the payer at the time of payment",
+        "It collects tax close to when income arises and is deposited with the government",
+        "The deducted amount is credited to the recipient and can be claimed against their tax"
+      ],
+      "expert": "Tax deducted at source requires the person making certain payments, such as salary or professional fees, to deduct tax at a set rate and deposit it with the government. It collects tax close to when income arises and reduces the chance of tax being missed. The deducted amount is credited to the recipient, who can claim it against their final tax liability.",
+      "tips": [
+        "Say who deducts and who gets the credit.",
+        "Mention that it helps ensure tax is collected."
+      ],
+      "mistakes": [
+        "Saying TDS is an extra tax.",
+        "Saying the person receiving the payment deducts it."
+      ]
+    },
+    {
+      "q": "What is the difference between tax avoidance and tax evasion?",
+      "kp": [
+        "Avoidance uses legal provisions to reduce tax",
+        "Evasion is illegal concealment or misreporting",
+        "Anti-avoidance rules exist to stop abusive arrangements"
+      ],
+      "expert": "Tax avoidance uses legal provisions to reduce tax, for example claiming allowed deductions. Tax evasion is illegal: hiding income or misreporting to pay less. Anti-avoidance rules exist to stop arrangements whose main purpose is to get a tax benefit in a way the law did not intend.",
+      "tips": [
+        "Use legal versus illegal as the one-line difference.",
+        "Mention anti-avoidance rules."
+      ],
+      "mistakes": [
+        "Saying both are legal.",
+        "Saying all tax planning is evasion."
+      ]
+    },
+    {
+      "q": "What is advance tax?",
+      "kp": [
+        "Tax paid in instalments during the year as income is earned",
+        "Applies when expected tax liability crosses a threshold",
+        "Interest can apply for shortfall or delay"
+      ],
+      "expert": "Advance tax means paying income tax in instalments during the year as income is earned, instead of paying it all at year end. It applies when the expected tax liability crosses a set threshold, and there are due dates through the year. Interest can be charged on a shortfall or delay. Check the latest thresholds and due dates.",
+      "tips": [
+        "Say you would check the latest thresholds and dates.",
+        "Mention interest for shortfall."
+      ],
+      "mistakes": [
+        "Quoting dates from memory as certain.",
+        "Saying everyone must pay advance tax."
+      ]
+    }
   ]
 }

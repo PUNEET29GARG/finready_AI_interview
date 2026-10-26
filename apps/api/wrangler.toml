@@ -11,7 +11,8 @@ crons = ["30 20 * * *"]
 ALLOWED_ORIGINS = "http://localhost:5173"
 # "mock" = built-in fake reviewer (no AI key needed). "gemini" = real AI.
 AI_PROVIDER = "mock"
-GEMINI_MODEL = "gemini-3.1-flash-lite"
+# Models are tried in this order. If one is busy, the next one is used.
+GEMINI_MODELS = "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash-lite"
 DAILY_INTERVIEWS = "3"
 DAILY_AI_CALLS = "60"
 

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import Icon from '../components/Icon.jsx'
 import Riya from '../components/Riya.jsx'
 import { Card, ErrorBox, Loading, Segmented, btnOutline, useLoad } from '../components/ui.jsx'
-import { getAccount, getInterview, submitAnswer } from '../data/api.js'
+import { getAccount, getInterview, submitAnswer, submitFollowUp } from '../data/api.js'
 import VoiceHelp from '../components/VoiceHelp.jsx'
 import { canListen, canSpeak, listen, micErrorMessage, speak, stopSpeaking } from '../lib/voice.js'
 
@@ -31,6 +31,7 @@ export default function Interview() {
   const [notice, setNotice] = useState(null)
   // After an answer is saved we keep that question on screen until the learner presses Next.
   const [pending, setPending] = useState(null) // { index, answer }
+  const [followSkipped, setFollowSkipped] = useState(false) // the learner chose to skip the follow-up
   const [answer, setAnswer] = useState('')
   const [rec, setRec] = useState({ state: 'idle', seconds: 0 }) // idle | recording | stopped
   const [saving, setSaving] = useState(false)
@@ -69,7 +70,10 @@ export default function Interview() {
 
   // Read each new question aloud if the learner wants that.
   // It starts after a short pause, and never while the learner is reading feedback.
-  const questionText = !pending && iv && iv.current < iv.questions.length ? iv.questions[iv.current] : null
+  // The follow-up comes right after feedback on a main answer, until it is answered or skipped.
+  const pendingFb = pending && iv ? iv.feedback[pending.index] : null
+  const inFollowUp = !!(pendingFb?.followUp && !pendingFb.followUpResult && !followSkipped)
+  const questionText = inFollowUp ? pendingFb.followUp : !pending && iv && iv.current < iv.questions.length ? iv.questions[iv.current] : null
   const readAloud = prefs.data?.preferences?.readAloud
   // It waits until this browser tab is visible, and stops if the learner leaves the tab.
   useEffect(() => {
@@ -108,6 +112,7 @@ export default function Interview() {
   const n = iv.current // index of the question being asked
   const finished = n >= total
   const shown = pending ? pending.index : Math.min(n, total - 1) // the question on screen
+  const shownText = inFollowUp ? pendingFb.followUp : iv.questions[shown]
   const feedbackIndex = Object.keys(iv.feedback).map(Number).sort((a, b) => a - b).pop()
   const fb = feedbackIndex !== undefined ? iv.feedback[feedbackIndex] : null
 
@@ -143,8 +148,20 @@ export default function Interview() {
     setError(null)
   }
 
+  function skipFollowUp() {
+    recRef.current?.hardStop()
+    stopSpeaking()
+    setMicError(null)
+    setNotice(null)
+    setError(null)
+    setAnswer('')
+    setRec({ state: 'idle', seconds: 0 })
+    setFollowSkipped(true)
+  }
+
   function nextQuestion() {
     setPending(null)
+    setFollowSkipped(false)
     setNotice(null)
     if (iv.current >= iv.questions.length) navigate(`/history/${iv.id}`)
   }
@@ -155,13 +172,15 @@ export default function Interview() {
     setSaving(true)
     setError(null)
     try {
-      const updated = await submitAnswer(iv.id, answer, key.current)
+      const updated = inFollowUp
+        ? await submitFollowUp(iv.id, pending.index, answer, key.current)
+        : await submitAnswer(iv.id, answer, key.current)
       key.current = newKey()
       setSaveState('saved')
       setNotice(updated.notice ?? null)
       setIv(updated)
       if (!updated.notice) {
-        setPending({ index: iv.current, answer })
+        if (!inFollowUp) setPending({ index: iv.current, answer })
         setAnswer('')
         setRec({ state: 'idle', seconds: 0 })
       }
@@ -185,7 +204,7 @@ export default function Interview() {
           <div>
             <h1 className="m-0 text-2xl font-extrabold tracking-[-0.01em]">{iv.title}</h1>
             <p className="mb-0 mt-1 text-sm text-ink-2">
-              Question {shown + 1} of {total} · you can leave any time, progress is saved
+              Question {shown + 1} of {total}{inFollowUp ? ' · follow-up' : ''} · you can leave any time, progress is saved
             </p>
           </div>
         </div>
@@ -204,7 +223,7 @@ export default function Interview() {
             <div className={`h-1.5 rounded-full ${stepClass(i)}`} />
             <span className={`text-xs ${i === n ? 'font-bold text-ink' : 'text-ink-3'}`}>
               {`Q${i + 1}`}
-              {i < n && ` · done${iv.feedback[i]?.followUp ? ' + follow-up' : ''}`}
+              {i < n && ` · done${iv.feedback[i]?.followUpResult ? ' + follow-up' : ''}`}
               {i === shown && !pending && ' · now'}
             </span>
           </div>
@@ -222,15 +241,24 @@ export default function Interview() {
                     <span key={i} className="w-[3px] rounded-full bg-orange" style={{ height: h }} />
                   ))}
                 </span>
-                <span className="text-[13px] font-bold">{pending ? 'Riya reviewed your answer' : 'Riya is asking'}</span>
+                <span className="text-[13px] font-bold">{pending && !inFollowUp ? 'Riya reviewed your answer' : 'Riya is asking'}</span>
               </div>
               <span className="text-xs font-semibold text-nav-muted">Riya · your AI interviewer</span>
             </div>
             <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
-              <span className="text-[13px] font-bold text-orange-light">Question {shown + 1}</span>
-              <p className="m-0 text-2xl font-bold leading-[1.4] tracking-[-0.01em]">{iv.questions[shown]}</p>
+              <span className="flex flex-wrap items-center gap-2 text-[13px] font-bold text-orange-light">
+                {inFollowUp ? (
+                  <>
+                    <span className="rounded-md bg-orange px-2 py-[3px] text-[11px] font-extrabold uppercase tracking-wide text-ink">Follow-up</span>
+                    Follow-up to question {shown + 1}
+                  </>
+                ) : (
+                  `Question ${shown + 1}`
+                )}
+              </span>
+              <p className="m-0 text-2xl font-bold leading-[1.4] tracking-[-0.01em]">{shownText}</p>
               <div className="flex flex-wrap items-center gap-2.5">
-                <button type="button" onClick={() => speak(iv.questions[shown], { onError: () => setMicError('Sound could not play. Check your volume and that this tab is not muted, then try again.') })} disabled={!canSpeak} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[#3A3A3A] bg-dark-raised px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">
+                <button type="button" onClick={() => speak(shownText, { onError: () => setMicError('Sound could not play. Check your volume and that this tab is not muted, then try again.') })} disabled={!canSpeak} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[#3A3A3A] bg-dark-raised px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">
                   <Icon name="volume" />
                   Play question again
                 </button>
@@ -239,10 +267,16 @@ export default function Interview() {
             </div>
           </section>
 
-          {pending ? (
+          {pending && !inFollowUp ? (
             <Card className="flex flex-col gap-[18px]">
               <h2 className="m-0 text-[19px] font-bold">Your answer</h2>
               <p className="m-0 whitespace-pre-wrap rounded-[14px] bg-field px-4 py-3.5 text-[15px] leading-[1.6] text-ink-body">{pending.answer}</p>
+              {pendingFb?.followUpResult && (
+                <>
+                  <h2 className="m-0 text-[19px] font-bold">Your follow-up answer</h2>
+                  <p className="m-0 whitespace-pre-wrap rounded-[14px] bg-field px-4 py-3.5 text-[15px] leading-[1.6] text-ink-body">{pendingFb.followUpResult.answer}</p>
+                </>
+              )}
               <p className="m-0 text-sm text-ink-2">Read Riya's feedback on the right. Press Next when you are ready.</p>
               <div>
                 <button type="button" onClick={nextQuestion} className="inline-flex min-h-11 items-center gap-2 rounded-xl border-0 bg-orange px-5 py-3 text-sm font-extrabold text-ink">
@@ -254,7 +288,7 @@ export default function Interview() {
           ) : (
           <Card className="flex flex-col gap-[18px]">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="m-0 text-[19px] font-bold">Your answer</h2>
+              <h2 className="m-0 text-[19px] font-bold">{inFollowUp ? 'Your answer to the follow-up' : 'Your answer'}</h2>
               <Segmented
                 label="Answer mode"
                 value={mode}
@@ -323,6 +357,11 @@ export default function Interview() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-[13px] text-ink-3">Your browser turns your speech into text. FinReady never saves recordings.</span>
               <div className="flex gap-2.5">
+                {inFollowUp && (
+                  <button type="button" onClick={skipFollowUp} className={btnOutline} disabled={saving}>
+                    Skip follow-up
+                  </button>
+                )}
                 <button type="button" onClick={startOver} className={btnOutline} disabled={saving}>
                   <Icon name="redo" />
                   Start over
@@ -330,10 +369,10 @@ export default function Interview() {
                 <button
                   type="button"
                   onClick={submit}
-                  disabled={saving || finished || !answer.trim() || answer.length > MAX_CHARS}
+                  disabled={saving || (finished && !inFollowUp) || !answer.trim() || answer.length > MAX_CHARS}
                   className="inline-flex min-h-11 items-center gap-2 rounded-xl border-0 bg-orange px-5 py-3 text-sm font-extrabold text-ink disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {saving ? 'Checking your answer…' : 'Submit answer'}
+                  {saving ? 'Checking your answer…' : inFollowUp ? 'Submit follow-up answer' : 'Submit answer'}
                   {!saving && <Icon name="arrow" />}
                 </button>
               </div>
@@ -352,15 +391,17 @@ export default function Interview() {
                 </div>
                 <h2 className="m-0 text-[17px] font-bold leading-[1.4]">{fb.title}</h2>
               </div>
-              <FeedbackList title="What went well" tone="text-success" items={fb.wentWell} />
-              <FeedbackList title="To make it stronger" tone="text-orange-text" items={fb.stronger} />
-              {fb.modelExplanation && (
+              {fb.correctness && <p className="m-0 rounded-[14px] bg-field px-3.5 py-3 text-sm font-bold leading-[1.5] text-ink">{fb.correctness}</p>}
+              {fb.wentWell?.length > 0 && <FeedbackList title="What went well" tone="text-success" items={fb.wentWell} />}
+              {fb.stronger?.length > 0 && <FeedbackList title="To make it stronger" tone="text-orange-text" items={fb.stronger} />}
+              {(fb.expertAnswer || fb.modelExplanation) && (
                 <div className="flex flex-col gap-1.5 rounded-[14px] bg-field px-4 py-3.5">
                   <span className="text-xs font-bold text-ink-3">What a strong answer covers</span>
-                  <p className="m-0 text-sm leading-[1.5] text-ink-body">{fb.modelExplanation}</p>
+                  <p className="m-0 text-sm leading-[1.5] text-ink-body">{fb.expertAnswer || fb.modelExplanation}</p>
                 </div>
               )}
-              {fb.followUp && (
+              {fb.followUpResult && <FollowUpResult r={fb.followUpResult} />}
+              {fb.followUp && !fb.followUpResult && !(pending && pending.index === feedbackIndex && inFollowUp) && (
                 <div className="flex flex-col gap-1.5 rounded-[14px] bg-blue-tint px-4 py-3.5">
                   <span className="text-xs font-bold text-blue-text">An interviewer might ask next</span>
                   <p className="m-0 text-sm leading-[1.5] text-blue-deep">{fb.followUp}</p>
@@ -376,6 +417,27 @@ export default function Interview() {
         </Card>
       </div>
     </>
+  )
+}
+
+// Feedback on the learner's answer to the follow-up question.
+function FollowUpResult({ r }) {
+  return (
+    <div className="flex flex-col gap-3 rounded-[14px] border border-line-soft px-4 py-3.5">
+      <div className="flex flex-col gap-1.5">
+        <span className="w-fit rounded-md bg-orange px-2 py-[3px] text-[11px] font-extrabold uppercase tracking-wide text-ink">Follow-up</span>
+        <p className="m-0 text-sm font-bold leading-[1.5]">{r.question}</p>
+      </div>
+      {r.correctness && <p className="m-0 rounded-[14px] bg-field px-3.5 py-3 text-sm font-bold leading-[1.5] text-ink">{r.correctness}</p>}
+      {r.wentWell?.length > 0 && <FeedbackList title="What went well" tone="text-success" items={r.wentWell} />}
+      {r.stronger?.length > 0 && <FeedbackList title="To make it stronger" tone="text-orange-text" items={r.stronger} />}
+      {r.modelExplanation && (
+        <div className="flex flex-col gap-1.5 rounded-[14px] bg-field px-4 py-3.5">
+          <span className="text-xs font-bold text-ink-3">What a strong answer covers</span>
+          <p className="m-0 text-sm leading-[1.5] text-ink-body">{r.modelExplanation}</p>
+        </div>
+      )}
+    </div>
   )
 }
 

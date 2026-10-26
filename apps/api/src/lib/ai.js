@@ -10,32 +10,66 @@ export function makeAi(env, f = fetch) {
 }
 
 function geminiProvider(env, f) {
-  const model = env.GEMINI_MODEL || 'gemini-3.1-flash-lite'
+  // GEMINI_MODELS is a comma-separated list, tried in order. GEMINI_MODEL (one name) still works.
+  const models = (env.GEMINI_MODELS || env.GEMINI_MODEL || 'gemini-3.1-flash-lite').split(',').map((m) => m.trim()).filter(Boolean)
+  // Statuses where trying the next model makes sense: overloaded, rate-limited, server error, unknown model.
+  const SKIP = new Set([404, 408, 429, 500, 502, 503, 504])
+
+  async function callModel(model, { system, user, maxTokens }) {
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), 15000)
+    try {
+      const res = await f(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+        signal: ctl.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: 'user', parts: [{ text: user }] }],
+          generationConfig: { temperature: 0.3, maxOutputTokens: maxTokens, responseMimeType: 'application/json' },
+        }),
+      })
+      if (!res.ok) {
+        const err = new Error(`Gemini ${model} HTTP ${res.status}: ${(await res.text()).slice(0, 160).replace(/\s+/g, ' ')}`)
+        err.skip = SKIP.has(res.status)
+        throw err
+      }
+      const data = await res.json()
+      const text = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('')
+      if (!text) {
+        const err = new Error(`Gemini ${model} returned no text`)
+        err.skip = true
+        throw err
+      }
+      return text
+    } catch (e) {
+      if (e.name === 'AbortError') {
+        // The browser's own error objects have a read-only message, so make a fresh one.
+        const timeout = new Error(`Gemini ${model} timed out`)
+        timeout.skip = true
+        throw timeout
+      }
+      throw e
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   return {
-    name: `gemini:${model}`,
+    name: `gemini:${models.join('|')}`,
     async generate({ system, user, maxTokens = 2048 }) {
       if (!env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY is not set')
-      const ctl = new AbortController()
-      const timer = setTimeout(() => ctl.abort(), 25000)
-      try {
-        const res = await f(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-          signal: ctl.signal,
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: system }] },
-            contents: [{ role: 'user', parts: [{ text: user }] }],
-            generationConfig: { temperature: 0.3, maxOutputTokens: maxTokens, responseMimeType: 'application/json' },
-          }),
-        })
-        if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`)
-        const data = await res.json()
-        const text = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('')
-        if (!text) throw new Error('Gemini returned no text')
-        return text
-      } finally {
-        clearTimeout(timer)
+      let lastErr
+      for (const model of models) {
+        try {
+          return { text: await callModel(model, { system, user, maxTokens }), model: `gemini:${model}` }
+        } catch (e) {
+          lastErr = e
+          console.error('AI model failed:', e.message)
+          if (!e.skip) break // e.g. a bad API key: other models will not help
+        }
       }
+      throw lastErr
     },
   }
 }
@@ -75,6 +109,7 @@ function mockProvider() {
         const short = words < 25
         body = {
           title: q.slice(0, 55),
+          correctness: 'This is a demo reviewer, so it cannot judge whether the answer is correct.',
           summary_line: short ? 'Good start. Add more detail and one example.' : 'Clear answer. Add one concrete example.',
           went_well: [short ? 'You went straight to the point.' : 'You answered in a clear, structured way.'],
           to_improve: [short ? 'Give a fuller answer with two or three key points.' : 'Add one concrete example to make the answer memorable.'],
