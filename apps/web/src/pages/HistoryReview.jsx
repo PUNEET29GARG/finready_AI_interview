@@ -40,16 +40,36 @@ export default function HistoryReview() {
                   <p className="m-0 whitespace-pre-wrap text-sm leading-[1.55] text-ink-body">{l.answer}</p>
                 </div>
               )}
+              {l.correctness && <p className="m-0 text-sm font-bold leading-[1.5] text-ink">{l.correctness}</p>}
               {l.wentWell?.length > 0 && <ReviewList title="What went well" tone="text-success" items={l.wentWell} />}
               {l.stronger?.length > 0 && <ReviewList title="To make it stronger" tone="text-orange-text" items={l.stronger} />}
-              {l.modelExplanation && (
+              {(l.expertAnswer || l.modelExplanation) && (
                 <div className="flex flex-col gap-1">
                   <span className="text-sm font-bold text-ink-2">What a strong answer covers</span>
-                  <p className="m-0 text-sm leading-[1.55] text-ink-body">{l.modelExplanation}</p>
+                  <p className="m-0 text-sm leading-[1.55] text-ink-body">{l.expertAnswer || l.modelExplanation}</p>
                 </div>
               )}
               {l.communicationNote && <p className="m-0 text-sm leading-[1.55] text-ink-2">{l.communicationNote}</p>}
-              {l.followUp && (
+              {l.followUpResult && (
+                <div className="flex flex-col gap-2.5 rounded-xl bg-white px-3.5 py-3">
+                  <span className="w-fit rounded-md bg-orange px-2 py-[3px] text-[11px] font-extrabold uppercase tracking-wide text-ink">Follow-up</span>
+                  <p className="m-0 text-sm font-bold leading-[1.5]">{l.followUpResult.question}</p>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-bold text-ink-3">Your answer</span>
+                    <p className="m-0 whitespace-pre-wrap text-sm leading-[1.55] text-ink-body">{l.followUpResult.answer}</p>
+                  </div>
+                  {l.followUpResult.correctness && <p className="m-0 text-sm font-bold leading-[1.5] text-ink">{l.followUpResult.correctness}</p>}
+                  {l.followUpResult.wentWell?.length > 0 && <ReviewList title="What went well" tone="text-success" items={l.followUpResult.wentWell} />}
+                  {l.followUpResult.stronger?.length > 0 && <ReviewList title="To make it stronger" tone="text-orange-text" items={l.followUpResult.stronger} />}
+                  {l.followUpResult.modelExplanation && (
+                    <div className="flex flex-col gap-1">
+                      <span className="text-sm font-bold text-ink-2">What a strong answer covers</span>
+                      <p className="m-0 text-sm leading-[1.55] text-ink-body">{l.followUpResult.modelExplanation}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+              {l.followUp && !l.followUpResult && (
                 <div className="rounded-xl bg-blue-tint px-3.5 py-3">
                   <span className="text-xs font-bold text-blue-text">An interviewer might ask next</span>
                   <p className="m-0 mt-1 text-sm leading-[1.5] text-blue-deep">{l.followUp}</p>

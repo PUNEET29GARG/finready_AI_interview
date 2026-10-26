@@ -8,7 +8,8 @@
     "deploy": "wrangler deploy",
     "test": "node tests/run.mjs",
     "eval": "node scripts/run-evals.mjs",
-    "gen:seed": "node scripts/gen-seed.mjs"
+    "gen:seed": "node scripts/gen-seed.mjs",
+    "show-request": "node scripts/show-request.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

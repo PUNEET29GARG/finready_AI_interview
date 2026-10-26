@@ -9,11 +9,12 @@ export function makeFake() {
     questions: [],
     interviews: [],
     question_attempts: [],
+    followup_attempts: [],
     usage_daily: [],
   }
   for (const [topic, list] of Object.entries(seed)) {
     if (topic.startsWith('_')) continue
-    for (const { q, kp } of list) T.questions.push({ id: crypto.randomUUID(), topic_id: topic, text: q, key_points: kp, review_status: 'needs_review' })
+    for (const { q, kp, expert, tips, mistakes } of list) T.questions.push({ id: crypto.randomUUID(), topic_id: topic, text: q, key_points: kp, expert_answer: expert ?? null, tips: tips ?? [], common_mistakes: mistakes ?? [], review_status: 'needs_review' })
   }
   const users = {
     'tok-alice': { id: 'u-alice', email: 'alice@example.com', user_metadata: { full_name: 'Alice Rao' }, app_metadata: { providers: ['email', 'google'] } },
@@ -25,9 +26,10 @@ export function makeFake() {
   const defaults = {
     interviews: () => ({ id: crypto.randomUUID(), status: 'in_progress', current_index: 0, created_at: new Date().toISOString(), completed_at: null, expires_at: new Date(Date.now() + 90 * 864e5).toISOString() }),
     question_attempts: () => ({ id: crypto.randomUUID(), created_at: new Date().toISOString() }),
+    followup_attempts: () => ({ id: crypto.randomUUID(), created_at: new Date().toISOString() }),
     profiles: () => ({ answer_mode: 'speak', weekly_goal: 5, read_aloud: true, created_at: new Date().toISOString() }),
   }
-  const unique = { question_attempts: [['interview_id', 'idx'], ['user_id', 'idempotency_key']], profiles: [['id']] }
+  const unique = { question_attempts: [['interview_id', 'idx'], ['user_id', 'idempotency_key']], followup_attempts: [['interview_id', 'idx'], ['user_id', 'idempotency_key']], profiles: [['id']] }
 
   function matches(row, params) {
     for (const [k, v] of params) {
@@ -55,7 +57,7 @@ export function makeFake() {
     const adm = /^\/auth\/v1\/admin\/users\/(.+)$/.exec(u.pathname)
     if (adm && method === 'DELETE') {
       deletedUsers.push(adm[1])
-      for (const t of ['profiles', 'interviews', 'question_attempts', 'usage_daily']) T[t] = T[t].filter((r) => (r.user_id ?? r.id) !== adm[1])
+      for (const t of ['profiles', 'interviews', 'question_attempts', 'followup_attempts', 'usage_daily']) T[t] = T[t].filter((r) => (r.user_id ?? r.id) !== adm[1])
       return json({})
     }
     if (!hdr.apikey) return json({ message: 'no apikey' }, 401)
@@ -104,7 +106,10 @@ export function makeFake() {
     if (method === 'DELETE') {
       const gone = T[table].filter((r) => matches(r, params))
       T[table] = T[table].filter((r) => !gone.includes(r))
-      if (table === 'interviews') T.question_attempts = T.question_attempts.filter((a) => !gone.some((g) => g.id === a.interview_id))
+      if (table === 'interviews') {
+        T.question_attempts = T.question_attempts.filter((a) => !gone.some((g) => g.id === a.interview_id))
+        T.followup_attempts = T.followup_attempts.filter((a) => !gone.some((g) => g.id === a.interview_id))
+      }
       return json(gone)
     }
     return json({ message: 'unsupported' }, 400)

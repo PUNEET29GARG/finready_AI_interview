@@ -2,7 +2,7 @@ import { createRouter } from './router.js'
 import { ApiError } from './lib/http.js'
 import { getUser, deleteAuthUser } from './lib/supabase.js'
 import { makeAi } from './lib/ai.js'
-import { generateFeedback } from './lib/feedback.js'
+import { generateFeedback, generateFollowUpFeedback } from './lib/feedback.js'
 import { MAX_ANSWER_CHARS, MAX_STRIKES_PER_DAY, looksLikeInjection, looksLikeSmallTalk } from './lib/guard.js'
 import { istDay } from './lib/dates.js'
 import { clearCaches, getCached, setCached } from './lib/cache.js'
@@ -75,9 +75,10 @@ async function loadInterview(ctx, id) {
   return i
 }
 
-const clientFeedback = (a) => ({
+const clientFeedback = (a, q) => ({
   title: a.feedback.title,
   summary: a.feedback.summary_line,
+  correctness: a.feedback.correctness ?? '',
   wentWell: a.feedback.went_well,
   stronger: a.feedback.to_improve,
   followUp: a.feedback.follow_up?.ask ? a.feedback.follow_up.question : null,
@@ -87,15 +88,38 @@ const clientFeedback = (a) => ({
   keyPointsMissed: a.feedback.key_points_missed,
   question: a.question_text,
   answer: a.answer_text,
+  // Curated content for this question, from the question snapshot. Empty until an expert has written it.
+  expertAnswer: q?.expert_answer ?? null,
+  tips: q?.tips ?? [],
+  commonMistakes: q?.common_mistakes ?? [],
 })
 
 async function attemptsOf(ctx, interviewId) {
   return ctx.db.select('question_attempts', { filters: { interview_id: eq(interviewId), user_id: eq(ctx.user.id) }, order: 'idx.asc' })
 }
 
+async function followupsOf(ctx, interviewId) {
+  return ctx.db.select('followup_attempts', { filters: { interview_id: eq(interviewId), user_id: eq(ctx.user.id) }, order: 'idx.asc' })
+}
+
+// What the learner sees for a follow-up they answered. Null if they skipped it or it was never asked.
+const clientFollowUp = (f) =>
+  f
+    ? {
+        question: f.question_text,
+        answer: f.answer_text,
+        correctness: f.feedback.correctness ?? '',
+        wentWell: f.feedback.went_well,
+        stronger: f.feedback.to_improve,
+        modelExplanation: f.feedback.model_explanation,
+        communicationNote: f.feedback.communication_note,
+      }
+    : null
+
 async function interviewView(ctx, i) {
-  const [attempts, topics] = await Promise.all([attemptsOf(ctx, i.id), topicRows(ctx.db)])
+  const [attempts, topics, followups] = await Promise.all([attemptsOf(ctx, i.id), topicRows(ctx.db), followupsOf(ctx, i.id)])
   const names = nameMap(topics)
+  const followByIdx = Object.fromEntries(followups.map((f) => [f.idx, f]))
   return {
     id: i.id,
     topicId: i.topic_id,
@@ -103,7 +127,7 @@ async function interviewView(ctx, i) {
     status: i.status,
     current: i.current_index,
     questions: i.questions.map((q) => q.text),
-    feedback: Object.fromEntries(attempts.map((a) => [a.idx, clientFeedback(a)])),
+    feedback: Object.fromEntries(attempts.map((a) => [a.idx, { ...clientFeedback(a, i.questions[a.idx]), followUpResult: clientFollowUp(followByIdx[a.idx]) }])),
     draft: '',
   }
 }
@@ -220,9 +244,16 @@ router.add('POST', '/api/interviews', async (ctx, _p, body) => {
 
   const filters = { review_status: 'neq.retired' }
   if (topicId !== 'mix') filters.topic_id = eq(topicId)
-  const pool = await db.select('questions', { select: 'id,text,key_points', filters, limit: 500 })
+  const pool = await db.select('questions', { select: 'id,text,key_points,expert_answer,tips,common_mistakes', filters, limit: 500 })
   if (pool.length === 0) throw new ApiError(409, 'NO_QUESTIONS', 'This topic has no questions yet.')
-  const picked = shuffle(pool.slice()).slice(0, 5).map((q) => ({ id: q.id, text: q.text, key_points: q.key_points }))
+  const picked = shuffle(pool.slice()).slice(0, 5).map((q) => ({
+    id: q.id,
+    text: q.text,
+    key_points: q.key_points,
+    expert_answer: q.expert_answer ?? null,
+    tips: q.tips ?? [],
+    common_mistakes: q.common_mistakes ?? [],
+  }))
 
   const [created] = await db.insert('interviews', [{ user_id: user.id, topic_id: topicId, total: picked.length, questions: picked }])
   await bump(ctx, { interviews: 1 })
@@ -290,6 +321,8 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
       topicName: nameMap(topics)[interview.topic_id] ?? 'Finance',
       question: question.text,
       keyPoints: question.key_points ?? [],
+      expertAnswer: question.expert_answer ?? null,
+      commonMistakes: question.common_mistakes ?? [],
       answer,
     })
   } catch (e) {
@@ -319,6 +352,83 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
   return interviewView(ctx, updated[0])
 })
 
+// The learner answers the follow-up question that came with feedback on a main answer.
+// The follow-up question is read from what we stored, never from the browser.
+router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) => {
+  const { db, user } = ctx
+  const answer = typeof body?.answer === 'string' ? body.answer.trim() : ''
+  const key = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : ''
+  const idx = body?.idx
+  if (key.length < 8 || key.length > 100 || !Number.isInteger(idx) || idx < 0) {
+    throw new ApiError(400, 'BAD_REQUEST', 'Something went wrong sending your answer. Reload and try again.')
+  }
+  if (!answer) throw new ApiError(400, 'EMPTY', 'Write or record an answer first.')
+  if (answer.length > MAX_ANSWER_CHARS) {
+    throw new ApiError(400, 'TOO_LONG', `Please keep your answer under ${MAX_ANSWER_CHARS} characters. Try the main points only.`)
+  }
+
+  const interview = await loadInterview(ctx, id)
+
+  const [dup] = await db.select('followup_attempts', { select: 'id,interview_id', filters: { user_id: eq(user.id), idempotency_key: eq(key) }, limit: 1 })
+  if (dup) {
+    if (dup.interview_id !== interview.id) throw new ApiError(409, 'CONFLICT', 'That answer belongs to a different interview.')
+    return interviewView(ctx, interview)
+  }
+
+  const [attempt] = await db.select('question_attempts', { filters: { interview_id: eq(interview.id), user_id: eq(user.id), idx: eq(idx) }, limit: 1 })
+  const fq = attempt?.feedback?.follow_up
+  if (!attempt || !fq?.ask || !fq.question) throw new ApiError(409, 'CONFLICT', 'There is no follow-up question to answer here.')
+
+  const [already] = await db.select('followup_attempts', { select: 'id', filters: { interview_id: eq(interview.id), idx: eq(idx) }, limit: 1 })
+  if (already) return interviewView(ctx, interview) // answered before (for example on another device)
+
+  const usage = await usageToday(ctx)
+  if (usage.strikes >= MAX_STRIKES_PER_DAY) {
+    throw new ApiError(403, 'SAFETY_BLOCK', 'Practice is paused for today because of repeated off-topic or unsafe messages. Please come back tomorrow.')
+  }
+  if (usage.ai_calls >= dailyAiCalls(ctx)) {
+    throw new ApiError(429, 'LIMIT', 'You have reached today\'s practice limit. Come back tomorrow.')
+  }
+
+  const offTopicMsg = (lead = 'That does not answer the question.') =>
+    `${lead} Riya is here for finance interview practice, so please answer the follow-up: "${fq.question}"`
+  const unsafeMsg = `Please answer the follow-up question only: "${fq.question}". Abusive messages, or messages that try to change Riya's instructions, are not accepted. Repeating them pauses practice for today.`
+  const notice = async (message, strike) => {
+    if (strike) await bump(ctx, { strikes: 1 })
+    return { ...(await interviewView(ctx, interview)), notice: message }
+  }
+
+  if (looksLikeInjection(answer)) return notice(unsafeMsg, true)
+  if (looksLikeSmallTalk(answer)) return notice(offTopicMsg('That is a greeting, not an answer.'), false)
+
+  const topics = await topicRows(db)
+  const question = interview.questions[idx]
+  let fb
+  try {
+    fb = await generateFollowUpFeedback({
+      ai: ctx.ai ?? makeAi(ctx.env, ctx.fetch),
+      topicName: nameMap(topics)[interview.topic_id] ?? 'Finance',
+      mainQuestion: attempt.question_text,
+      mainAnswer: attempt.answer_text,
+      followUpQuestion: fq.question,
+      expertAnswer: question?.expert_answer ?? null,
+      answer,
+    })
+  } catch (e) {
+    console.error(e.message)
+    throw new ApiError(502, 'AI_ERROR', 'Riya could not review this answer just now. Try again in a moment. Your typed answer is still on this page.')
+  }
+  await bump(ctx, { ai: 1 })
+
+  if (fb.safety.injection_attempt || fb.safety.abuse) return notice(unsafeMsg, true)
+  if (fb.safety.off_topic) return notice(offTopicMsg(), false)
+
+  await db.insert('followup_attempts', [
+    { interview_id: interview.id, user_id: user.id, idx, question_text: fq.question, answer_text: answer, feedback: fb, idempotency_key: key },
+  ])
+  return interviewView(ctx, interview)
+})
+
 router.add('GET', '/api/history', async (ctx, _p, _b) => {
   const filter = new URL(ctx.req.url).searchParams.get('filter')
   const filters = { user_id: eq(ctx.user.id) }
@@ -333,7 +443,8 @@ router.add('GET', '/api/history', async (ctx, _p, _b) => {
 
 router.add('GET', '/api/history/:id', async (ctx, { id }) => {
   const i = await loadInterview(ctx, id)
-  const [attempts, topics] = await Promise.all([attemptsOf(ctx, i.id), topicRows(ctx.db)])
+  const [attempts, topics, followups] = await Promise.all([attemptsOf(ctx, i.id), topicRows(ctx.db), followupsOf(ctx, i.id)])
+  const followByIdx = Object.fromEntries(followups.map((f) => [f.idx, f]))
   return {
     ...rowOf(i, nameMap(topics)),
     // Full feedback is kept for the whole retention window so it can be reopened.
@@ -341,7 +452,8 @@ router.add('GET', '/api/history/:id', async (ctx, { id }) => {
       q: a.question_text,
       note: a.feedback.summary_line,
       followUp: !!a.feedback.follow_up?.ask,
-      ...clientFeedback(a),
+      ...clientFeedback(a, i.questions[a.idx]),
+      followUpResult: clientFollowUp(followByIdx[a.idx]),
     })),
   }
 })

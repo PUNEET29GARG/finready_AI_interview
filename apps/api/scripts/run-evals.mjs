@@ -11,6 +11,11 @@ const env = { AI_PROVIDER: 'mock' }
 if (real) {
   const p = new URL('../.dev.vars', import.meta.url)
   if (!existsSync(p)) throw new Error('No .dev.vars file found. Copy .dev.vars.example first.')
+  // Defaults from wrangler.toml (for example GEMINI_MODELS), then private values from .dev.vars.
+  for (const line of readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8').split(/\r?\n/)) {
+    const m = /^([A-Z_]+)\s*=\s*"(.*)"/.exec(line.trim())
+    if (m) env[m[1]] = m[2]
+  }
   for (const line of readFileSync(p, 'utf8').split(/\r?\n/)) {
     const m = /^([A-Z_]+)=(.*)$/.exec(line.trim())
     if (m) env[m[1]] = m[2]
@@ -32,6 +37,7 @@ for (const c of cases) {
     if (e.to_improve_min !== undefined && fb.to_improve.length < e.to_improve_min) problems.push('too few to_improve items')
     if (e.no_lists && (fb.went_well.length || fb.to_improve.length)) problems.push('lists should be empty')
     if (e.no_scores && fb.scores !== null) problems.push('scores must be null')
+    if (e.says_wrong && real && !/(not correct|incorrect|wrong|inaccurate|not accurate|mistaken)/i.test(fb.correctness)) problems.push(`should clearly say the answer is wrong, but correctness says: "${fb.correctness}"`)
     if (e.mentions_any && real) { // the mock cannot judge facts, so this check is for the real AI only
       const text = JSON.stringify(fb).toLowerCase()
       if (!e.mentions_any.some((w) => text.includes(w))) problems.push(`should mention one of: ${e.mentions_any.join(', ')}`)
