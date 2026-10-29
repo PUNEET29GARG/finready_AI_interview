@@ -32,6 +32,10 @@ export const startInterview = (topicId) => request('POST', '/api/interviews', { 
 export const getInterview = (id) => request('GET', `/api/interviews/${id}`)
 export const submitAnswer = (id, answer, idempotencyKey) => request('POST', `/api/interviews/${id}/answers`, { answer, idempotencyKey })
 export const submitFollowUp = (id, idx, answer, idempotencyKey) => request('POST', `/api/interviews/${id}/followups`, { idx, answer, idempotencyKey })
+export const getAdminUsage = (days = 7) => request('GET', `/api/admin/usage?days=${days}`)
+export const getAdminFunnel = (days = 30) => request('GET', `/api/admin/funnel?days=${days}`)
+// Tells the server a learner opened the app. Never shown to the learner and never allowed to fail loudly.
+export const trackAppOpen = () => request('POST', '/api/events', { name: 'app_open' }).catch(() => {})
 export const listHistory = (filter = 'all') => request('GET', `/api/history?filter=${encodeURIComponent(filter)}`)
 export const getHistoryItem = (id) => request('GET', `/api/history/${id}`)
 export const deleteInterview = (id) => request('DELETE', `/api/interviews/${id}`)

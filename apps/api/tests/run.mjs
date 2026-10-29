@@ -383,5 +383,110 @@ await test('follow-up: deleting the interview deletes its follow-up answers', as
   assert.equal(fake.T.followup_attempts.length, 0)
 })
 
+
+// ---- usage log, events, admin ----
+const adminEnv = { ...env, ADMIN_EMAILS: ' Alice@Example.com , someone@else.com', GEMINI_DAILY_REQUESTS: '500' }
+const tokenAi = { name: 'tk', generate: async () => ({ text: JSON.stringify({ title: 't', went_well: ['ok'], to_improve: ['b'], follow_up: { ask: true, question: 'Why?' }, safety: {} }), model: 'gemini:model-x', usage: { input: 1200, output: 300 } }) }
+await test('usage log: an answer writes one ai_calls row with model, tokens and time; no answer text', async () => {
+  const id = await start('mf')
+  await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: tokenAi })
+  assert.equal(fake.T.ai_calls.length, 1)
+  const row = fake.T.ai_calls[0]
+  assert.equal(row.ok, true); assert.equal(row.purpose, 'answer'); assert.equal(row.model, 'gemini:model-x')
+  assert.equal(row.input_tokens, 1200); assert.equal(row.output_tokens, 300); assert.ok(row.ms >= 0)
+  assert.ok(!JSON.stringify(row).includes('expense ratio'))
+  await call('POST', `/api/interviews/${id}/followups`, { body: { idx: 0, answer: 'An example here please.', idempotencyKey: key() }, ai: tokenAi })
+  assert.deepEqual(fake.T.ai_calls.map((r) => r.purpose), ['answer', 'followup'])
+})
+await test('usage log: a failed AI call is logged with the error, and the learner gets the normal AI error', async () => {
+  const id = await start('mf')
+  const bad = { name: 'bad', generate: async () => { throw Object.assign(new Error('Gemini model-x HTTP 503'), {}) } }
+  const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: bad })
+  assert.equal(r.status, 502)
+  assert.equal(fake.T.ai_calls.length, 1); assert.equal(fake.T.ai_calls[0].ok, false); assert.ok(fake.T.ai_calls[0].error.includes('503'))
+  assert.ok(fake.T.events.some((e) => e.name === 'ai_error'))
+})
+await test('usage log: Gemini token counts (thinking counted as output) are read from the reply', async () => {
+  const good = JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: 't', went_well: ['a'], to_improve: ['b'], safety: {} }) }] } }], usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 200, thoughtsTokenCount: 50 } })
+  const ai = makeAi({ AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'k', GEMINI_MODELS: 'model-a' }, async () => new Response(good, { status: 200 }))
+  const id = await start()
+  await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai })
+  assert.equal(fake.T.ai_calls[0].input_tokens, 1000); assert.equal(fake.T.ai_calls[0].output_tokens, 250)
+})
+await test('logging problems never break an answer or an interview start', async () => {
+  delete fake.T.ai_calls; delete fake.T.events
+  const id = await start('mf')
+  assert.ok(id)
+  const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: tokenAi })
+  assert.equal(r.status, 200); assert.equal(r.body.current, 1)
+})
+await test('events: start, answer, complete, follow-up, flagged and limit are recorded without any answer text', async () => {
+  const id = await start('mf')
+  for (let i = 0; i < 5; i++) await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: tokenAi })
+  await call('POST', `/api/interviews/${id}/followups`, { body: { idx: 0, answer: 'An example here please.', idempotencyKey: key() }, ai: tokenAi })
+  const id2 = await start('eq')
+  await call('POST', `/api/interviews/${id2}/answers`, { body: { answer: 'how are you riya', idempotencyKey: key() } })
+  const names = fake.T.events.map((e) => e.name)
+  for (const n of ['interview_started', 'answer_submitted', 'interview_completed', 'followup_answered', 'answer_flagged']) assert.ok(names.includes(n), n)
+  assert.ok(!JSON.stringify(fake.T.events).includes('how are you'))
+  const lim = { ...env, DAILY_INTERVIEWS: '2' }
+  const r = await call('POST', '/api/interviews', { body: { topicId: 'fs' }, e: lim })
+  assert.equal(r.status, 429); assert.ok(fake.T.events.some((e) => e.name === 'limit_hit' && e.props.kind === 'interviews'))
+})
+await test('events: app_open is accepted once a day; other names are refused', async () => {
+  assert.equal((await call('POST', '/api/events', { body: { name: 'app_open' } })).status, 200)
+  assert.equal((await call('POST', '/api/events', { body: { name: 'app_open' } })).status, 200)
+  assert.equal(fake.T.events.filter((e) => e.name === 'app_open').length, 1)
+  assert.equal((await call('POST', '/api/events', { body: { name: 'anything_else' } })).status, 400)
+  assert.equal((await call('POST', '/api/events', { body: { name: 'app_open' }, token: null })).status, 401)
+})
+await test('admin: only listed, confirmed emails get in (case ignored); account says isAdmin', async () => {
+  for (const path of ['/api/admin/usage', '/api/admin/funnel']) {
+    assert.equal((await call('GET', path, { token: 'tok-bob', e: adminEnv })).status, 403)
+    assert.equal((await call('GET', path, { token: 'tok-alice' })).status, 403, 'no ADMIN_EMAILS set means nobody')
+    assert.equal((await call('GET', path, { token: null, e: adminEnv })).status, 401)
+    assert.equal((await call('GET', path, { token: 'tok-alice', e: adminEnv })).status, 200)
+  }
+  assert.equal((await call('GET', '/api/account', { token: 'tok-alice', e: adminEnv })).body.isAdmin, true)
+  assert.equal((await call('GET', '/api/account', { token: 'tok-bob', e: adminEnv })).body.isAdmin, false)
+})
+await test('admin usage: totals by day, model, purpose and learner, plus limits', async () => {
+  const id = await start('mf')
+  for (let i = 0; i < 3; i++) await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: tokenAi })
+  await call('POST', `/api/interviews/${id}/followups`, { body: { idx: 0, answer: 'An example here please.', idempotencyKey: key() }, ai: tokenAi })
+  const bid = await start('mf', 'tok-bob')
+  await call('POST', `/api/interviews/${bid}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: tokenAi, token: 'tok-bob' })
+  const r = await call('GET', '/api/admin/usage?days=3', { token: 'tok-alice', e: adminEnv })
+  const u = r.body
+  assert.equal(u.today.calls, 5); assert.equal(u.today.learners, 2); assert.equal(u.today.inputTokens, 6000); assert.equal(u.today.outputTokens, 1500)
+  assert.equal(u.series.length, 3); assert.equal(u.series.at(-1).calls, 5)
+  assert.equal(u.byModel[0].model, 'gemini:model-x'); assert.equal(u.byModel[0].calls, 5)
+  assert.deepEqual(u.byPurpose.map((p) => p.purpose).sort(), ['answer', 'followup'])
+  assert.equal(u.topLearners[0].name, 'Alice Rao'); assert.equal(u.topLearners[0].calls, 4)
+  assert.equal(u.limits.providerDailyRequests, 500); assert.equal(u.limits.perLearnerAiCalls, 60)
+  assert.ok(!JSON.stringify(u).includes('u-alice'), 'no full user ids')
+})
+await test('admin funnel: learners at each stage, returning learners and problems', async () => {
+  await call('POST', '/api/events', { body: { name: 'app_open' } })
+  await call('POST', '/api/events', { body: { name: 'app_open' }, token: 'tok-bob' })
+  const id = await start('mf')
+  for (let i = 0; i < 5; i++) await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: tokenAi })
+  await start('eq', 'tok-bob')
+  fake.T.events.push({ id: 'old', user_id: 'u-alice', name: 'app_open', props: {}, created_at: new Date(Date.now() - 86400000).toISOString() })
+  const f = (await call('GET', '/api/admin/funnel?days=7', { token: 'tok-alice', e: adminEnv })).body
+  const by = Object.fromEntries(f.stages.map((s) => [s.key, s]))
+  assert.equal(by.opened.learners, 2); assert.equal(by.started.learners, 2); assert.equal(by.answered.learners, 1)
+  assert.equal(by.completed.learners, 1); assert.equal(by.completed.pct, 50); assert.equal(by.followup.learners, 0)
+  assert.equal(f.returning, 1)
+  assert.equal(f.series.at(-1).completed, 1)
+})
+await test('deleting an account also removes that learner\'s usage log and events', async () => {
+  const id = await start('mf')
+  await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: tokenAi })
+  assert.ok(fake.T.ai_calls.length && fake.T.events.length)
+  await call('DELETE', '/api/account')
+  assert.equal(fake.T.ai_calls.length, 0); assert.equal(fake.T.events.length, 0)
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

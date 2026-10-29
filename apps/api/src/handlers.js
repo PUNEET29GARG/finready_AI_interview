@@ -139,6 +139,40 @@ async function usageToday(ctx) {
 const bump = (ctx, { interviews = 0, ai = 0, strikes = 0 }) =>
   ctx.db.rpc('bump_usage', { p_user: ctx.user.id, p_day: istDay(ctx.now), p_interviews: interviews, p_ai: ai, p_strikes: strikes })
 
+// ---------- usage log and events ----------
+// Best effort on purpose: if writing a log row fails, the learner's answer must still work.
+
+async function logAi(ctx, { interviewId = null, purpose, ok, ms, fb = null, err = null }) {
+  try {
+    const u = fb?.usage ?? err?.usage ?? {}
+    await ctx.db.insert('ai_calls', [
+      {
+        user_id: ctx.user.id,
+        interview_id: interviewId,
+        purpose,
+        model: fb?.model ?? '',
+        ok,
+        ms,
+        input_tokens: u.input ?? 0,
+        output_tokens: u.output ?? 0,
+        tries: fb?.tries ?? err?.tries ?? 1,
+        error: err ? String(err.message ?? err).slice(0, 300) : null,
+      },
+    ])
+  } catch (e) {
+    console.error('ai log failed:', e.message)
+  }
+}
+
+// Events record WHAT happened, never what the learner wrote.
+async function track(ctx, name, props = {}) {
+  try {
+    await ctx.db.insert('events', [{ user_id: ctx.user.id, name, props }])
+  } catch (e) {
+    console.error('event failed:', e.message)
+  }
+}
+
 const dailyInterviews = (ctx) => num(ctx.env.DAILY_INTERVIEWS, 3)
 const dailyAiCalls = (ctx) => num(ctx.env.DAILY_AI_CALLS, 60)
 
@@ -239,6 +273,7 @@ router.add('POST', '/api/interviews', async (ctx, _p, body) => {
 
   const usage = await usageToday(ctx)
   if (usage.interviews_started >= dailyInterviews(ctx)) {
+    await track(ctx, 'limit_hit', { kind: 'interviews' })
     throw new ApiError(429, 'LIMIT', `You have used all ${dailyInterviews(ctx)} interviews for today. Come back tomorrow.`)
   }
 
@@ -257,6 +292,7 @@ router.add('POST', '/api/interviews', async (ctx, _p, body) => {
 
   const [created] = await db.insert('interviews', [{ user_id: user.id, topic_id: topicId, total: picked.length, questions: picked }])
   await bump(ctx, { interviews: 1 })
+  await track(ctx, 'interview_started', { topic: topicId })
   return { id: created.id }
 })
 
@@ -288,6 +324,7 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
     throw new ApiError(403, 'SAFETY_BLOCK', 'Practice is paused for today because of repeated off-topic or unsafe messages. Please come back tomorrow.')
   }
   if (usage.ai_calls >= dailyAiCalls(ctx)) {
+    await track(ctx, 'limit_hit', { kind: 'ai' })
     throw new ApiError(429, 'LIMIT', 'You have reached today\'s practice limit. Come back tomorrow.')
   }
 
@@ -298,6 +335,7 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
 
   const notice = async (message, strike) => {
     if (strike) await bump(ctx, { strikes: 1 })
+    await track(ctx, 'answer_flagged', { reason: strike ? 'unsafe' : 'off_topic' })
     return { ...(await interviewView(ctx, interview)), notice: message }
   }
 
@@ -315,6 +353,7 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
   const topics = await topicRows(db)
 
   let fb
+  const t0 = Date.now()
   try {
     fb = await generateFeedback({
       ai: ctx.ai ?? makeAi(ctx.env, ctx.fetch),
@@ -327,9 +366,12 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
     })
   } catch (e) {
     console.error(e.message)
+    await logAi(ctx, { interviewId: interview.id, purpose: 'answer', ok: false, ms: Date.now() - t0, err: e })
+    await track(ctx, 'ai_error', { purpose: 'answer' })
     throw new ApiError(502, 'AI_ERROR', 'Riya could not review this answer just now. Try again in a moment. Your typed answer is still on this page.')
   }
   await bump(ctx, { ai: 1 })
+  await logAi(ctx, { interviewId: interview.id, purpose: 'answer', ok: true, ms: Date.now() - t0, fb })
 
   if (fb.safety.injection_attempt || fb.safety.abuse) {
     return notice(unsafeMsg, true)
@@ -349,6 +391,8 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
     completed_at: done ? ctx.now.toISOString() : null,
   })
   if (!updated?.length) throw new ApiError(409, 'CONFLICT', 'This interview was changed on another device. Reload to see the latest version.')
+  await track(ctx, 'answer_submitted', { topic: interview.topic_id, idx })
+  if (done) await track(ctx, 'interview_completed', { topic: interview.topic_id })
   return interviewView(ctx, updated[0])
 })
 
@@ -387,6 +431,7 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
     throw new ApiError(403, 'SAFETY_BLOCK', 'Practice is paused for today because of repeated off-topic or unsafe messages. Please come back tomorrow.')
   }
   if (usage.ai_calls >= dailyAiCalls(ctx)) {
+    await track(ctx, 'limit_hit', { kind: 'ai' })
     throw new ApiError(429, 'LIMIT', 'You have reached today\'s practice limit. Come back tomorrow.')
   }
 
@@ -395,6 +440,7 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
   const unsafeMsg = `Please answer the follow-up question only: "${fq.question}". Abusive messages, or messages that try to change Riya's instructions, are not accepted. Repeating them pauses practice for today.`
   const notice = async (message, strike) => {
     if (strike) await bump(ctx, { strikes: 1 })
+    await track(ctx, 'answer_flagged', { reason: strike ? 'unsafe' : 'off_topic' })
     return { ...(await interviewView(ctx, interview)), notice: message }
   }
 
@@ -404,6 +450,7 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
   const topics = await topicRows(db)
   const question = interview.questions[idx]
   let fb
+  const t0 = Date.now()
   try {
     fb = await generateFollowUpFeedback({
       ai: ctx.ai ?? makeAi(ctx.env, ctx.fetch),
@@ -416,9 +463,12 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
     })
   } catch (e) {
     console.error(e.message)
+    await logAi(ctx, { interviewId: interview.id, purpose: 'followup', ok: false, ms: Date.now() - t0, err: e })
+    await track(ctx, 'ai_error', { purpose: 'followup' })
     throw new ApiError(502, 'AI_ERROR', 'Riya could not review this answer just now. Try again in a moment. Your typed answer is still on this page.')
   }
   await bump(ctx, { ai: 1 })
+  await logAi(ctx, { interviewId: interview.id, purpose: 'followup', ok: true, ms: Date.now() - t0, fb })
 
   if (fb.safety.injection_attempt || fb.safety.abuse) return notice(unsafeMsg, true)
   if (fb.safety.off_topic) return notice(offTopicMsg(), false)
@@ -426,7 +476,135 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
   await db.insert('followup_attempts', [
     { interview_id: interview.id, user_id: user.id, idx, question_text: fq.question, answer_text: answer, feedback: fb, idempotency_key: key },
   ])
+  await track(ctx, 'followup_answered', { topic: interview.topic_id })
   return interviewView(ctx, interview)
+})
+
+// ---------- admin ----------
+// Admins are listed by email in the ADMIN_EMAILS setting (comma separated). The email comes from the
+// verified sign-in, never from the browser, and must be a confirmed address.
+function isAdmin(ctx) {
+  const list = String(ctx.env.ADMIN_EMAILS || '').toLowerCase().split(',').map((e) => e.trim()).filter(Boolean)
+  const u = ctx.user
+  const email = String(u.email || '').toLowerCase()
+  const verified = !!(u.email_confirmed_at || u.confirmed_at || u.app_metadata?.provider === 'google')
+  return !!email && verified && list.includes(email)
+}
+function requireAdmin(ctx) {
+  if (!isAdmin(ctx)) throw new ApiError(403, 'FORBIDDEN', 'This page is for admins only.')
+}
+const daysParam = (ctx, def, max) => {
+  const d = Number(new URL(ctx.req.url).searchParams.get('days'))
+  return Number.isInteger(d) && d >= 1 && d <= max ? d : def
+}
+// ISO time of 00:00 India time, `back` days before today.
+function istStart(now, back) {
+  const day = istDay(new Date(now.getTime() - back * 86400000))
+  return new Date(`${day}T00:00:00+05:30`).toISOString()
+}
+const bump1 = (m, k, f) => {
+  m[k] ??= f()
+  return m[k]
+}
+
+router.add('GET', '/api/admin/usage', async (ctx) => {
+  requireAdmin(ctx)
+  const days = daysParam(ctx, 7, 30)
+  const rows = await ctx.db.select('ai_calls', { filters: { created_at: `gte.${istStart(ctx.now, days - 1)}` }, order: 'created_at.asc', limit: 20000 })
+  const names = Object.fromEntries((await ctx.db.select('profiles', { select: 'id,name', limit: 2000 })).map((p) => [p.id, p.name]))
+  const today = istDay(ctx.now)
+  const blank = () => ({ calls: 0, failed: 0, input: 0, output: 0, users: new Set() })
+  const add = (t, r) => {
+    t.calls++
+    if (!r.ok) t.failed++
+    t.input += r.input_tokens
+    t.output += r.output_tokens
+    t.users.add(r.user_id)
+  }
+  const byDay = {}, byModel = {}, byPurpose = {}, byUser = {}
+  for (const r of rows) {
+    add(bump1(byDay, istDay(new Date(r.created_at)), blank), r)
+    if (r.ok) add(bump1(byModel, r.model || 'unknown', blank), r)
+    add(bump1(byPurpose, r.purpose, blank), r)
+    add(bump1(byUser, r.user_id, blank), r)
+  }
+  const plain = (t) => ({ calls: t.calls, failed: t.failed, inputTokens: t.input, outputTokens: t.output, learners: t.users.size })
+  const series = []
+  for (let i = days - 1; i >= 0; i--) {
+    const day = istDay(new Date(ctx.now.getTime() - i * 86400000))
+    series.push({ day, ...plain(byDay[day] ?? blank()) })
+  }
+  const providerDaily = Number(ctx.env.GEMINI_DAILY_REQUESTS)
+  return {
+    days,
+    today: { day: today, ...plain(byDay[today] ?? blank()) },
+    series,
+    byModel: Object.entries(byModel).map(([model, t]) => ({ model, ...plain(t) })).sort((a, b) => b.calls - a.calls),
+    byPurpose: Object.entries(byPurpose).map(([purpose, t]) => ({ purpose, ...plain(t) })),
+    topLearners: Object.entries(byUser)
+      .map(([id, t]) => ({ name: names[id] || 'Learner', code: id.slice(0, 6), ...plain(t) }))
+      .sort((a, b) => b.calls - a.calls)
+      .slice(0, 10),
+    limits: {
+      perLearnerAiCalls: dailyAiCalls(ctx),
+      perLearnerInterviews: dailyInterviews(ctx),
+      providerDailyRequests: Number.isFinite(providerDaily) && providerDaily > 0 ? providerDaily : null,
+    },
+    truncated: rows.length >= 20000,
+  }
+})
+
+router.add('GET', '/api/admin/funnel', async (ctx) => {
+  requireAdmin(ctx)
+  const days = daysParam(ctx, 30, 90)
+  const rows = await ctx.db.select('events', { filters: { created_at: `gte.${istStart(ctx.now, days - 1)}` }, order: 'created_at.asc', limit: 20000 })
+  const who = (pred) => new Set(rows.filter(pred).map((r) => r.user_id))
+  const opened = who((r) => r.name === 'app_open')
+  const started = who((r) => r.name === 'interview_started')
+  const answered = who((r) => r.name === 'answer_submitted' && r.props?.idx === 0)
+  const completed = who((r) => r.name === 'interview_completed')
+  const followed = who((r) => r.name === 'followup_answered')
+  const base = opened.size || 1
+  const stage = (key, label, set) => ({ key, label, learners: set.size, pct: Math.round((set.size / base) * 100) })
+  const openDays = {}
+  for (const r of rows) if (r.name === 'app_open') bump1(openDays, r.user_id, () => new Set()).add(istDay(new Date(r.created_at)))
+  const perDay = {}
+  for (const r of rows) {
+    const d = bump1(perDay, istDay(new Date(r.created_at)), () => ({ active: new Set(), started: 0, completed: 0 }))
+    d.active.add(r.user_id)
+    if (r.name === 'interview_started') d.started++
+    if (r.name === 'interview_completed') d.completed++
+  }
+  const series = []
+  for (let i = Math.min(days, 14) - 1; i >= 0; i--) {
+    const day = istDay(new Date(ctx.now.getTime() - i * 86400000))
+    const d = perDay[day]
+    series.push({ day, active: d?.active.size ?? 0, started: d?.started ?? 0, completed: d?.completed ?? 0 })
+  }
+  const count = (name) => rows.filter((r) => r.name === name).length
+  return {
+    days,
+    stages: [
+      stage('opened', 'Opened the app', opened),
+      stage('started', 'Started an interview', started),
+      stage('answered', 'Answered question 1', answered),
+      stage('completed', 'Completed an interview', completed),
+      stage('followup', 'Answered a follow-up', followed),
+    ],
+    returning: Object.values(openDays).filter((s) => s.size >= 2).length,
+    problems: { limitHits: count('limit_hit'), flagged: count('answer_flagged'), aiErrors: count('ai_error') },
+    series,
+    truncated: rows.length >= 20000,
+  }
+})
+
+// The web app tells us when a learner opens it (once per India day). Only this event name is accepted.
+router.add('POST', '/api/events', async (ctx, _p, body) => {
+  if (body?.name !== 'app_open') throw new ApiError(400, 'BAD_REQUEST', 'Unknown event.')
+  const since = istStart(ctx.now, 0)
+  const seen = await ctx.db.select('events', { select: 'id', filters: { user_id: eq(ctx.user.id), name: eq('app_open'), created_at: `gte.${since}` }, limit: 1 })
+  if (!seen.length) await track(ctx, 'app_open', {})
+  return { ok: true }
 })
 
 router.add('GET', '/api/history', async (ctx, _p, _b) => {
@@ -472,6 +650,7 @@ function accountView(ctx) {
     name,
     initials: initialsOf(name),
     email: user.email ?? '',
+    isAdmin: isAdmin(ctx),
     preferences: { answerMode: profile.answer_mode, weeklyGoal: profile.weekly_goal, readAloud: profile.read_aloud },
     signIn: providers.map((p) => ({ name: PROVIDER_LABELS[p] ?? p, state: p === 'email' ? 'Active' : 'Connected' })),
   }

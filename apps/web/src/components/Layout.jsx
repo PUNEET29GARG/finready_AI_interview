@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import Icon from './Icon.jsx'
 import logo from '../assets/logo-full-reversed.png'
-import { getFeatureFlags } from '../data/api.js'
+import { getAccount, getFeatureFlags, trackAppOpen } from '../data/api.js'
 import { useAuth } from '../auth/AuthProvider.jsx'
 
 // Every sidebar item, with the flag that switches it on.
@@ -19,11 +19,23 @@ const NAV = [
 
 export default function Layout() {
   const [flags, setFlags] = useState(null)
+  const [admin, setAdmin] = useState(false)
   const { signOut } = useAuth()
   useEffect(() => {
     getFeatureFlags().then(setFlags)
+    // The server says whether this learner is an admin. Admin-only pages are also locked on the server.
+    getAccount().then((a) => setAdmin(!!a.isAdmin)).catch(() => {})
+    // Once per browser session, tell the server the app was opened (the server keeps one per day).
+    try {
+      if (!sessionStorage.getItem('fr_open')) {
+        sessionStorage.setItem('fr_open', '1')
+        trackAppOpen()
+      }
+    } catch {
+      trackAppOpen()
+    }
   }, [])
-  const items = flags ? NAV.filter((n) => flags[n.flag]) : []
+  const items = flags ? [...NAV.filter((n) => flags[n.flag]), ...(admin ? [{ to: '/admin', label: 'Admin', icon: 'performance' }] : [])] : []
 
   return (
     <div className="flex min-h-screen flex-col min-[900px]:flex-row">

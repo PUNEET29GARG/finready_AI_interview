@@ -161,6 +161,55 @@ export async function submitFollowUp(id, idx, answer, idempotencyKey) {
   return getInterview(id)
 }
 
+export async function trackAppOpen() {}
+
+const demoDay = (back) => new Date(Date.now() - back * 86400000).toISOString().slice(0, 10)
+export async function getAdminUsage(days = 7) {
+  await wait()
+  const calls = [38, 52, 41, 60, 47, 33, 29]
+  const series = Array.from({ length: days }, (_, i) => {
+    const c = calls[(days - 1 - i) % 7]
+    return { day: demoDay(days - 1 - i), calls: c, failed: c % 5, learners: Math.ceil(c / 12), inputTokens: c * 1300, outputTokens: c * 420 }
+  })
+  const t = series[series.length - 1]
+  return {
+    days,
+    today: t,
+    series,
+    byModel: [
+      { model: 'gemini:gemini-3.5-flash-lite', calls: 210, failed: 0, learners: 14, inputTokens: 273000, outputTokens: 88200 },
+      { model: 'gemini:gemini-3.1-flash-lite', calls: 24, failed: 0, learners: 6, inputTokens: 31200, outputTokens: 10080 },
+    ],
+    byPurpose: [
+      { purpose: 'answer', calls: 190, failed: 8, learners: 14, inputTokens: 0, outputTokens: 0 },
+      { purpose: 'followup', calls: 52, failed: 1, learners: 11, inputTokens: 0, outputTokens: 0 },
+    ],
+    topLearners: [
+      { name: 'Demo learner', code: 'a1b2c3', calls: 31, failed: 0, learners: 1, inputTokens: 40300, outputTokens: 13020 },
+      { name: 'Colleague A', code: 'd4e5f6', calls: 24, failed: 1, learners: 1, inputTokens: 31200, outputTokens: 10080 },
+    ],
+    limits: { perLearnerAiCalls: 60, perLearnerInterviews: 3, providerDailyRequests: 500 },
+    truncated: false,
+  }
+}
+export async function getAdminFunnel(days = 30) {
+  await wait()
+  return {
+    days,
+    stages: [
+      { key: 'opened', label: 'Opened the app', learners: 40, pct: 100 },
+      { key: 'started', label: 'Started an interview', learners: 31, pct: 78 },
+      { key: 'answered', label: 'Answered question 1', learners: 28, pct: 70 },
+      { key: 'completed', label: 'Completed an interview', learners: 19, pct: 48 },
+      { key: 'followup', label: 'Answered a follow-up', learners: 14, pct: 35 },
+    ],
+    returning: 12,
+    problems: { limitHits: 3, flagged: 5, aiErrors: 2 },
+    series: Array.from({ length: Math.min(days, 14) }, (_, i) => ({ day: demoDay(Math.min(days, 14) - 1 - i), active: 4 + (i % 6), started: 5 + (i % 7), completed: 3 + (i % 4) })),
+    truncated: false,
+  }
+}
+
 export async function listHistory(filter = 'all') {
   await wait()
   const key = { completed: 'completed', in_progress: 'in_progress' }[filter]
@@ -197,6 +246,7 @@ export async function getAccount() {
     name: db.user.name,
     initials: db.user.initials,
     email: db.user.email,
+    isAdmin: true, // demo mode only, so the Admin page can be shown without a back end
     preferences: { ...db.user.preferences },
     signIn: [
       { name: 'Email one-time code', state: 'Active' },
