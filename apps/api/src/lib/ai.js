@@ -41,7 +41,10 @@ function geminiProvider(env, f) {
         err.skip = true
         throw err
       }
-      return text
+      // Token counts, so the admin page can show usage. Thinking tokens are billed as output.
+      const u = data.usageMetadata ?? {}
+      const usage = { input: Number(u.promptTokenCount) || 0, output: (Number(u.candidatesTokenCount) || 0) + (Number(u.thoughtsTokenCount) || 0) }
+      return { text, usage }
     } catch (e) {
       if (e.name === 'AbortError') {
         // The browser's own error objects have a read-only message, so make a fresh one.
@@ -62,7 +65,8 @@ function geminiProvider(env, f) {
       let lastErr
       for (const model of models) {
         try {
-          return { text: await callModel(model, { system, user, maxTokens }), model: `gemini:${model}` }
+          const r = await callModel(model, { system, user, maxTokens })
+          return { text: r.text, usage: r.usage, model: `gemini:${model}` }
         } catch (e) {
           lastErr = e
           console.error('AI model failed:', e.message)

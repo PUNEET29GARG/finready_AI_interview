@@ -97,20 +97,25 @@ export function buildFollowUpMessage({ topicName, mainQuestion, mainAnswer, foll
 // Asks the AI, checks the reply, retries once. Throws on repeated failure.
 async function runFeedback({ ai, system, version, base, afterNormalize }) {
   let lastErr
+  const usage = { input: 0, output: 0 } // added up over every try, so failed tries are counted too
+  let tries = 0
   for (let attempt = 0; attempt < 2; attempt++) {
     const user = attempt === 0 ? base : `${base}\n\nYour previous reply could not be used (${lastErr}). Reply with the JSON object only.`
+    tries++
     try {
       const out = await ai.generate({ system, user, maxTokens: 2048 })
       const text = typeof out === 'string' ? out : out.text // providers may report which model answered
+      usage.input += out?.usage?.input ?? 0
+      usage.output += out?.usage?.output ?? 0
       const fb = normalizeFeedback(extractJson(text))
       if (afterNormalize) afterNormalize(fb)
-      return { ...fb, prompt_version: version, model: (typeof out === 'object' && out.model) || ai.name }
+      return { ...fb, prompt_version: version, model: (typeof out === 'object' && out.model) || ai.name, usage, tries }
     } catch (e) {
       lastErr = e.message
       console.error('feedback attempt failed:', e.message)
     }
   }
-  throw new Error(`AI feedback failed: ${lastErr}`)
+  throw Object.assign(new Error(`AI feedback failed: ${lastErr}`), { usage, tries })
 }
 
 export function generateFeedback({ ai, topicName, question, keyPoints, expertAnswer, commonMistakes, answer }) {

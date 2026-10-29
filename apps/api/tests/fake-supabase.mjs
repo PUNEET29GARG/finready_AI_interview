@@ -10,6 +10,8 @@ export function makeFake() {
     interviews: [],
     question_attempts: [],
     followup_attempts: [],
+    ai_calls: [],
+    events: [],
     usage_daily: [],
   }
   for (const [topic, list] of Object.entries(seed)) {
@@ -17,7 +19,7 @@ export function makeFake() {
     for (const { q, kp, expert, tips, mistakes } of list) T.questions.push({ id: crypto.randomUUID(), topic_id: topic, text: q, key_points: kp, expert_answer: expert ?? null, tips: tips ?? [], common_mistakes: mistakes ?? [], review_status: 'needs_review' })
   }
   const users = {
-    'tok-alice': { id: 'u-alice', email: 'alice@example.com', user_metadata: { full_name: 'Alice Rao' }, app_metadata: { providers: ['email', 'google'] } },
+    'tok-alice': { id: 'u-alice', email: 'alice@example.com', email_confirmed_at: '2026-01-01T00:00:00Z', user_metadata: { full_name: 'Alice Rao' }, app_metadata: { providers: ['email', 'google'] } },
     'tok-bob': { id: 'u-bob', email: 'bob@example.com', user_metadata: {}, app_metadata: { providers: ['email'] } },
   }
   const deletedUsers = []
@@ -27,6 +29,8 @@ export function makeFake() {
     interviews: () => ({ id: crypto.randomUUID(), status: 'in_progress', current_index: 0, created_at: new Date().toISOString(), completed_at: null, expires_at: new Date(Date.now() + 90 * 864e5).toISOString() }),
     question_attempts: () => ({ id: crypto.randomUUID(), created_at: new Date().toISOString() }),
     followup_attempts: () => ({ id: crypto.randomUUID(), created_at: new Date().toISOString() }),
+    ai_calls: () => ({ id: crypto.randomUUID(), created_at: new Date().toISOString() }),
+    events: () => ({ id: crypto.randomUUID(), created_at: new Date().toISOString() }),
     profiles: () => ({ answer_mode: 'speak', weekly_goal: 5, read_aloud: true, created_at: new Date().toISOString() }),
   }
   const unique = { question_attempts: [['interview_id', 'idx'], ['user_id', 'idempotency_key']], followup_attempts: [['interview_id', 'idx'], ['user_id', 'idempotency_key']], profiles: [['id']] }
@@ -39,6 +43,7 @@ export function makeFake() {
       const cell = String(row[k])
       if (op === 'eq' && cell !== val) return false
       if (op === 'neq' && cell === val) return false
+      if (op === 'gte' && !(cell >= val)) return false
     }
     return true
   }
@@ -57,7 +62,7 @@ export function makeFake() {
     const adm = /^\/auth\/v1\/admin\/users\/(.+)$/.exec(u.pathname)
     if (adm && method === 'DELETE') {
       deletedUsers.push(adm[1])
-      for (const t of ['profiles', 'interviews', 'question_attempts', 'followup_attempts', 'usage_daily']) T[t] = T[t].filter((r) => (r.user_id ?? r.id) !== adm[1])
+      for (const t of ['profiles', 'interviews', 'question_attempts', 'followup_attempts', 'ai_calls', 'events', 'usage_daily']) T[t] = T[t].filter((r) => (r.user_id ?? r.id) !== adm[1])
       return json({})
     }
     if (!hdr.apikey) return json({ message: 'no apikey' }, 401)
