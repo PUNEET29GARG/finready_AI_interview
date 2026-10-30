@@ -4,16 +4,16 @@ import { makeFake } from './fake-supabase.mjs'
 import { makeAi } from '../src/lib/ai.js'
 import { clearCaches } from '../src/lib/cache.js'
 
-const env = { SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_SECRET_KEY: 'sb_secret_fake', ALLOWED_ORIGINS: 'http://localhost:5173', AI_PROVIDER: 'mock' }
+const env = { SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_SECRET_KEY: 'sb_secret_fake', ALLOWED_ORIGINS: 'http://localhost:5173', AI_PROVIDER: 'mock', LOG_TIMING: '0' }
 let fake, passed = 0, failed = 0
 
-async function call(method, path, { token = 'tok-alice', body, ai, headers = {}, e = env } = {}) {
+async function call(method, path, { token = 'tok-alice', body, ai, headers = {}, e = env, waitUntil } = {}) {
   const req = new Request('https://api.test' + path, {
     method,
     headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
     body: body ? JSON.stringify(body) : undefined,
   })
-  const res = await handle(req, e, { fetch: fake.fetch, ai })
+  const res = await handle(req, e, { fetch: fake.fetch, ai, waitUntil })
   const text = await res.text()
   return { status: res.status, body: text ? JSON.parse(text) : null, res }
 }
@@ -486,6 +486,46 @@ await test('deleting an account also removes that learner\'s usage log and event
   assert.ok(fake.T.ai_calls.length && fake.T.events.length)
   await call('DELETE', '/api/account')
   assert.equal(fake.T.ai_calls.length, 0); assert.equal(fake.T.events.length, 0)
+})
+
+
+// ---- speed ----
+await test('speed: logs and events run after the reply when waitUntil exists, and still complete', async () => {
+  const id = await start('mf')
+  const jobs = []
+  const before = fake.T.events.length
+  const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: tokenAi, waitUntil: (p) => jobs.push(p) })
+  assert.equal(r.status, 200)
+  assert.ok(jobs.length >= 3, 'ai log, usage count and events are deferred')
+  await Promise.all(jobs)
+  assert.equal(fake.T.ai_calls.length, 1); assert.ok(fake.T.events.length > before)
+  assert.equal(fake.T.usage_daily[0].ai_calls, 1)
+})
+await test('speed: submitting an answer waits for only about three database round trips', async () => {
+  // Every database call takes 40 ms here. Calls that go out together cost one round trip, so the
+  // time shows how many calls happen one after another. Before the speed update it was about ten.
+  const id = await start('mf')
+  await call('GET', '/api/topics') // warm the sign-in, profile and topic caches like a real session
+  const real = fake.fetch
+  fake.fetch = async (...a) => {
+    await new Promise((r) => setTimeout(r, 40))
+    return real(...a)
+  }
+  const jobs = []
+  const t0 = Date.now()
+  const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: tokenAi, waitUntil: (p) => jobs.push(p) })
+  const ms = Date.now() - t0
+  fake.fetch = real
+  await Promise.all(jobs)
+  assert.equal(r.status, 200)
+  assert.ok(ms < 200, `expected under 200 ms with 40 ms per call, took ${ms} ms`)
+})
+await test('speed: starting an interview reuses the cached question bank', async () => {
+  await start('mf')
+  const mark = fake.log.length
+  await start('mf', 'tok-bob')
+  const questionReads = fake.log.slice(mark).filter((l) => l.includes('/rest/v1/questions')).length
+  assert.equal(questionReads, 0)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

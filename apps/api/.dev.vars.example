@@ -9,3 +9,5 @@ SUPABASE_SECRET_KEY=paste-the-secret-key-here
 # ADMIN_EMAILS=you@example.com
 # Optional: the daily request limit shown in AI Studio for the model you use most. Shown on the admin page.
 # GEMINI_DAILY_REQUESTS=500
+# One line per request in the API window (time and database calls). Set to 0 to silence it:
+# LOG_TIMING=0

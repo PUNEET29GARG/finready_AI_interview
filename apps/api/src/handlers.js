@@ -17,11 +17,11 @@ export async function authenticate(req, env, f) {
   const m = /^Bearer (.+)$/.exec(req.headers.get('Authorization') || '')
   if (!m) throw new ApiError(401, 'UNAUTHORIZED', 'Please sign in to continue.')
   const token = m[1]
-  const hit = getCached('u:' + token) // remembered for 30 seconds to save a round trip
+  const hit = getCached('u:' + token) // remembered for 60 seconds to save a round trip
   if (hit) return hit
   const u = await getUser(env, token, f)
   if (!u?.id) throw new ApiError(401, 'UNAUTHORIZED', 'Please sign in again.')
-  setCached('u:' + token, u, 30_000)
+  setCached('u:' + token, u, 60_000)
   return u
 }
 
@@ -116,8 +116,9 @@ const clientFollowUp = (f) =>
       }
     : null
 
-async function interviewView(ctx, i) {
-  const [attempts, topics, followups] = await Promise.all([attemptsOf(ctx, i.id), topicRows(ctx.db), followupsOf(ctx, i.id)])
+// `pre` can carry attempts and follow-ups that were already read, which saves a database round trip.
+async function interviewView(ctx, i, pre = {}) {
+  const [attempts, topics, followups] = await Promise.all([pre.attempts ?? attemptsOf(ctx, i.id), topicRows(ctx.db), pre.followups ?? followupsOf(ctx, i.id)])
   const names = nameMap(topics)
   const followByIdx = Object.fromEntries(followups.map((f) => [f.idx, f]))
   return {
@@ -142,7 +143,20 @@ const bump = (ctx, { interviews = 0, ai = 0, strikes = 0 }) =>
 // ---------- usage log and events ----------
 // Best effort on purpose: if writing a log row fails, the learner's answer must still work.
 
-async function logAi(ctx, { interviewId = null, purpose, ok, ms, fb = null, err = null }) {
+// Runs a small job after the reply has gone out (in Cloudflare), so the learner does not wait for it.
+// Without waitUntil (tests, local scripts) it simply finishes first.
+const defer = (ctx, promise) => {
+  if (ctx.waitUntil) {
+    ctx.waitUntil(promise)
+    return undefined
+  }
+  return promise
+}
+
+function logAi(ctx, { interviewId = null, purpose, ok, ms, fb = null, err = null }) {
+  return defer(ctx, logAiNow(ctx, { interviewId, purpose, ok, ms, fb, err }))
+}
+async function logAiNow(ctx, { interviewId, purpose, ok, ms, fb, err }) {
   try {
     const u = fb?.usage ?? err?.usage ?? {}
     await ctx.db.insert('ai_calls', [
@@ -165,13 +179,19 @@ async function logAi(ctx, { interviewId = null, purpose, ok, ms, fb = null, err 
 }
 
 // Events record WHAT happened, never what the learner wrote.
-async function track(ctx, name, props = {}) {
+function track(ctx, name, props = {}) {
+  return defer(ctx, trackNow(ctx, name, props))
+}
+async function trackNow(ctx, name, props) {
   try {
     await ctx.db.insert('events', [{ user_id: ctx.user.id, name, props }])
   } catch (e) {
     console.error('event failed:', e.message)
   }
 }
+
+// Adds one to today's AI-call count without making the learner wait for it.
+const bumpAi = (ctx) => defer(ctx, bump(ctx, { ai: 1 }).catch((e) => console.error('usage count failed:', e.message)))
 
 const dailyInterviews = (ctx) => num(ctx.env.DAILY_INTERVIEWS, 3)
 const dailyAiCalls = (ctx) => num(ctx.env.DAILY_AI_CALLS, 60)
@@ -261,17 +281,19 @@ router.add('GET', '/api/topics', async (ctx) => {
 router.add('POST', '/api/interviews', async (ctx, _p, body) => {
   const { db, user } = ctx
   const topicId = typeof body?.topicId === 'string' ? body.topicId : ''
-  const [topic] = await db.select('topics', { filters: { id: eq(topicId), active: 'eq.true' }, limit: 1 })
+  // These three questions do not depend on each other, so they go to the database together.
+  const [[topic], [existing], usage] = await Promise.all([
+    db.select('topics', { filters: { id: eq(topicId), active: 'eq.true' }, limit: 1 }),
+    db.select('interviews', {
+      select: 'id',
+      filters: { user_id: eq(user.id), topic_id: eq(topicId), status: eq('in_progress') },
+      limit: 1,
+    }),
+    usageToday(ctx),
+  ])
   if (!topic) throw new ApiError(400, 'BAD_REQUEST', 'Pick a topic to start.')
-
-  const [existing] = await db.select('interviews', {
-    select: 'id',
-    filters: { user_id: eq(user.id), topic_id: eq(topicId), status: eq('in_progress') },
-    limit: 1,
-  })
   if (existing) return { id: existing.id }
 
-  const usage = await usageToday(ctx)
   if (usage.interviews_started >= dailyInterviews(ctx)) {
     await track(ctx, 'limit_hit', { kind: 'interviews' })
     throw new ApiError(429, 'LIMIT', `You have used all ${dailyInterviews(ctx)} interviews for today. Come back tomorrow.`)
@@ -279,7 +301,12 @@ router.add('POST', '/api/interviews', async (ctx, _p, body) => {
 
   const filters = { review_status: 'neq.retired' }
   if (topicId !== 'mix') filters.topic_id = eq(topicId)
-  const pool = await db.select('questions', { select: 'id,text,key_points,expert_answer,tips,common_mistakes', filters, limit: 500 })
+  // The question bank changes rarely, so it is remembered for two minutes.
+  let pool = getCached('pool:' + topicId)
+  if (!pool) {
+    pool = await db.select('questions', { select: 'id,text,key_points,expert_answer,tips,common_mistakes', filters, limit: 500 })
+    setCached('pool:' + topicId, pool, 120_000)
+  }
   if (pool.length === 0) throw new ApiError(409, 'NO_QUESTIONS', 'This topic has no questions yet.')
   const picked = shuffle(pool.slice()).slice(0, 5).map((q) => ({
     id: q.id,
@@ -308,18 +335,24 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
     throw new ApiError(400, 'TOO_LONG', `Please keep your answer under ${MAX_ANSWER_CHARS} characters. Try the main points only.`)
   }
 
-  const interview = await loadInterview(ctx, id)
-
-  // Same key twice (double click, retry) must not record or charge twice.
-  const [dup] = await db.select('question_attempts', { select: 'id,interview_id', filters: { user_id: eq(user.id), idempotency_key: eq(key) }, limit: 1 })
+  // Everything we need to know first is read together in one go: the interview, the duplicate-key
+  // check, today's usage, and the answers so far (so the reply can be built without another read).
+  const [interview, [dup], usage, attempts, followups] = await Promise.all([
+    loadInterview(ctx, id),
+    // Same key twice (double click, retry) must not record or charge twice.
+    db.select('question_attempts', { select: 'id,interview_id', filters: { user_id: eq(user.id), idempotency_key: eq(key) }, limit: 1 }),
+    usageToday(ctx),
+    attemptsOf(ctx, id),
+    followupsOf(ctx, id),
+  ])
+  const pre = { attempts, followups }
   if (dup) {
     if (dup.interview_id !== interview.id) throw new ApiError(409, 'CONFLICT', 'That answer belongs to a different interview.')
-    return interviewView(ctx, interview)
+    return interviewView(ctx, interview, pre)
   }
 
   if (interview.status === 'completed') throw new ApiError(409, 'CONFLICT', 'This interview is already finished.')
 
-  const usage = await usageToday(ctx)
   if (usage.strikes >= MAX_STRIKES_PER_DAY) {
     throw new ApiError(403, 'SAFETY_BLOCK', 'Practice is paused for today because of repeated off-topic or unsafe messages. Please come back tomorrow.')
   }
@@ -336,7 +369,7 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
   const notice = async (message, strike) => {
     if (strike) await bump(ctx, { strikes: 1 })
     await track(ctx, 'answer_flagged', { reason: strike ? 'unsafe' : 'off_topic' })
-    return { ...(await interviewView(ctx, interview)), notice: message }
+    return { ...(await interviewView(ctx, interview, pre)), notice: message }
   }
 
   if (looksLikeInjection(answer)) {
@@ -370,7 +403,7 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
     await track(ctx, 'ai_error', { purpose: 'answer' })
     throw new ApiError(502, 'AI_ERROR', 'Riya could not review this answer just now. Try again in a moment. Your typed answer is still on this page.')
   }
-  await bump(ctx, { ai: 1 })
+  await bumpAi(ctx)
   await logAi(ctx, { interviewId: interview.id, purpose: 'answer', ok: true, ms: Date.now() - t0, fb })
 
   if (fb.safety.injection_attempt || fb.safety.abuse) {
@@ -380,7 +413,7 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
     return notice(offTopicMsg(), false)
   }
 
-  await db.insert('question_attempts', [
+  const [savedAttempt] = await db.insert('question_attempts', [
     { interview_id: interview.id, user_id: user.id, idx, question_text: question.text, answer_text: answer, feedback: fb, idempotency_key: key },
   ])
   const next = idx + 1
@@ -393,7 +426,7 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
   if (!updated?.length) throw new ApiError(409, 'CONFLICT', 'This interview was changed on another device. Reload to see the latest version.')
   await track(ctx, 'answer_submitted', { topic: interview.topic_id, idx })
   if (done) await track(ctx, 'interview_completed', { topic: interview.topic_id })
-  return interviewView(ctx, updated[0])
+  return interviewView(ctx, updated[0], { attempts: [...attempts, savedAttempt], followups })
 })
 
 // The learner answers the follow-up question that came with feedback on a main answer.
@@ -411,22 +444,24 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
     throw new ApiError(400, 'TOO_LONG', `Please keep your answer under ${MAX_ANSWER_CHARS} characters. Try the main points only.`)
   }
 
-  const interview = await loadInterview(ctx, id)
-
-  const [dup] = await db.select('followup_attempts', { select: 'id,interview_id', filters: { user_id: eq(user.id), idempotency_key: eq(key) }, limit: 1 })
+  const [interview, [dup]] = await Promise.all([
+    loadInterview(ctx, id),
+    db.select('followup_attempts', { select: 'id,interview_id', filters: { user_id: eq(user.id), idempotency_key: eq(key) }, limit: 1 }),
+  ])
   if (dup) {
     if (dup.interview_id !== interview.id) throw new ApiError(409, 'CONFLICT', 'That answer belongs to a different interview.')
     return interviewView(ctx, interview)
   }
 
-  const [attempt] = await db.select('question_attempts', { filters: { interview_id: eq(interview.id), user_id: eq(user.id), idx: eq(idx) }, limit: 1 })
+  const [attempts, followups, usage] = await Promise.all([attemptsOf(ctx, interview.id), followupsOf(ctx, interview.id), usageToday(ctx)])
+  const pre = { attempts, followups }
+  const attempt = attempts.find((a) => a.idx === idx)
+  const already = followups.find((f) => f.idx === idx)
   const fq = attempt?.feedback?.follow_up
   if (!attempt || !fq?.ask || !fq.question) throw new ApiError(409, 'CONFLICT', 'There is no follow-up question to answer here.')
 
-  const [already] = await db.select('followup_attempts', { select: 'id', filters: { interview_id: eq(interview.id), idx: eq(idx) }, limit: 1 })
-  if (already) return interviewView(ctx, interview) // answered before (for example on another device)
+  if (already) return interviewView(ctx, interview, pre) // answered before (for example on another device)
 
-  const usage = await usageToday(ctx)
   if (usage.strikes >= MAX_STRIKES_PER_DAY) {
     throw new ApiError(403, 'SAFETY_BLOCK', 'Practice is paused for today because of repeated off-topic or unsafe messages. Please come back tomorrow.')
   }
@@ -441,7 +476,7 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
   const notice = async (message, strike) => {
     if (strike) await bump(ctx, { strikes: 1 })
     await track(ctx, 'answer_flagged', { reason: strike ? 'unsafe' : 'off_topic' })
-    return { ...(await interviewView(ctx, interview)), notice: message }
+    return { ...(await interviewView(ctx, interview, pre)), notice: message }
   }
 
   if (looksLikeInjection(answer)) return notice(unsafeMsg, true)
@@ -467,17 +502,17 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
     await track(ctx, 'ai_error', { purpose: 'followup' })
     throw new ApiError(502, 'AI_ERROR', 'Riya could not review this answer just now. Try again in a moment. Your typed answer is still on this page.')
   }
-  await bump(ctx, { ai: 1 })
+  await bumpAi(ctx)
   await logAi(ctx, { interviewId: interview.id, purpose: 'followup', ok: true, ms: Date.now() - t0, fb })
 
   if (fb.safety.injection_attempt || fb.safety.abuse) return notice(unsafeMsg, true)
   if (fb.safety.off_topic) return notice(offTopicMsg(), false)
 
-  await db.insert('followup_attempts', [
+  const [savedFollowUp] = await db.insert('followup_attempts', [
     { interview_id: interview.id, user_id: user.id, idx, question_text: fq.question, answer_text: answer, feedback: fb, idempotency_key: key },
   ])
   await track(ctx, 'followup_answered', { topic: interview.topic_id })
-  return interviewView(ctx, interview)
+  return interviewView(ctx, interview, { attempts, followups: [...followups, savedFollowUp] })
 })
 
 // ---------- admin ----------
