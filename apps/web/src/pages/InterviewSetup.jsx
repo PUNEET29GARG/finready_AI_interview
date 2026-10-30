@@ -38,7 +38,7 @@ export default function InterviewSetup() {
     try {
       await testMicrophone()
       setMicOk(true)
-      setMicMsg(canListen ? 'Microphone works. You can answer by speaking.' : 'Microphone works, but this browser cannot turn speech into text. Use Chrome or Edge, or type.')
+      setMicMsg(canListen ? 'Microphone works. You can answer by speaking.' : 'Microphone works, but this browser cannot turn speech into text. Use Google Chrome, or type.')
     } catch {
       setMicOk(false)
       setMicMsg('We could not use the microphone. Allow it in the address bar, or type your answers.')
@@ -152,7 +152,7 @@ export default function InterviewSetup() {
             {!starting && <Icon name="arrow" />}
           </button>
           <span className="text-center text-xs text-ink-3">
-            {limitReached ? 'You have used all 3 interviews for today' : `${data.quota.left} of ${data.quota.total} interviews left today`}
+            {limitReached ? `You have used all ${data.quota.total} interviews for today` : `${data.quota.left} of ${data.quota.total} interviews left today`}
           </span>
         </Card>
       </div>

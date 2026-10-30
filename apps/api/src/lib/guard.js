@@ -18,3 +18,8 @@ export const looksLikeInjection = (text) => PATTERNS.some((re) => re.test(text))
 const SMALL_TALK =
   /^\s*(hi+|hello|hey|good (morning|afternoon|evening)|how are you|how r u|what'?s up|who are you)([\s,!.?]+(riya|there|you|doing|today|are|how|hi|hello|hey))*[\s,!.?]*$/i
 export const looksLikeSmallTalk = (text) => SMALL_TALK.test(text)
+
+// Clear signs that a learner may be in distress. Handled with a caring message and no AI call.
+// The AI also checks for subtler cases itself (safety.distress).
+const DISTRESS = /\b(kill myself|killing myself|end my life|ending my life|want to die|wanna die|don'?t want to live|do not want to live|suicid(e|al)|self[- ]?harm|hurt myself|harm myself|no reason to live|better off dead)\b/i
+export const looksLikeDistress = (text) => DISTRESS.test(text)

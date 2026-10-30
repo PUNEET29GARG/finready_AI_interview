@@ -355,7 +355,7 @@ export default function Interview() {
             <ErrorBox error={error} onRetry={error?.code === 'CONFLICT' ? () => window.location.reload() : submit} />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-[13px] text-ink-3">Your browser turns your speech into text. FinReady never saves recordings.</span>
+              <span className="text-[13px] text-ink-3">Your browser turns your speech into text. FinReady never saves recordings. Please do not include personal details in your answers.</span>
               <div className="flex gap-2.5">
                 {inFollowUp && (
                   <button type="button" onClick={skipFollowUp} className={btnOutline} disabled={saving}>
@@ -391,6 +391,12 @@ export default function Interview() {
                 </div>
                 <h2 className="m-0 text-[17px] font-bold leading-[1.4]">{fb.title}</h2>
               </div>
+              {fb.answer && (
+                <details open className="rounded-[14px] border border-line-soft bg-white px-3.5 py-3">
+                  <summary className="cursor-pointer text-[13px] font-bold text-ink-2">Your answer to question {feedbackIndex + 1}</summary>
+                  <p className="m-0 mt-2 whitespace-pre-wrap text-sm leading-[1.55] text-ink-body">{fb.answer}</p>
+                </details>
+              )}
               {fb.correctness && <p className="m-0 rounded-[14px] bg-field px-3.5 py-3 text-sm font-bold leading-[1.5] text-ink">{fb.correctness}</p>}
               {fb.wentWell?.length > 0 && <FeedbackList title="What went well" tone="text-success" items={fb.wentWell} />}
               {fb.stronger?.length > 0 && <FeedbackList title="To make it stronger" tone="text-orange-text" items={fb.stronger} />}

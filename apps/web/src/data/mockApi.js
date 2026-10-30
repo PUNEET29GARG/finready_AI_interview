@@ -177,8 +177,8 @@ export async function getAdminUsage(days = 7) {
     today: t,
     series,
     byModel: [
-      { model: 'gemini:gemini-3.5-flash-lite', calls: 210, failed: 0, learners: 14, inputTokens: 273000, outputTokens: 88200 },
-      { model: 'gemini:gemini-3.1-flash-lite', calls: 24, failed: 0, learners: 6, inputTokens: 31200, outputTokens: 10080 },
+      { model: 'gemini:gemini-3.5-flash-lite', calls: 210, failed: 0, learners: 14, inputTokens: 273000, outputTokens: 88200, avgSeconds: 5.8 },
+      { model: 'gemini:gemini-3.1-flash-lite', calls: 24, failed: 0, learners: 6, inputTokens: 31200, outputTokens: 10080, avgSeconds: 4.1 },
     ],
     byPurpose: [
       { purpose: 'answer', calls: 190, failed: 8, learners: 14, inputTokens: 0, outputTokens: 0 },

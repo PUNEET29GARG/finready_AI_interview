@@ -1,5 +1,5 @@
-import { SYSTEM_PROMPT, PROMPT_VERSION } from '../prompts/feedback_v1.js'
-import { FOLLOWUP_SYSTEM_PROMPT, FOLLOWUP_PROMPT_VERSION } from '../prompts/followup_v1.js'
+import { SYSTEM_PROMPT, PROMPT_VERSION } from '../prompts/feedback_v2.js'
+import { FOLLOWUP_SYSTEM_PROMPT, FOLLOWUP_PROMPT_VERSION } from '../prompts/followup_v2.js'
 
 export function buildUserMessage({ topicName, question, keyPoints, expertAnswer, commonMistakes = [], answer }) {
   const safeAnswer = answer.replaceAll('</learner_answer>', '[/learner_answer]')
@@ -37,6 +37,7 @@ export function normalizeFeedback(raw) {
     abuse: raw.safety?.abuse === true,
     injection_attempt: raw.safety?.injection_attempt === true,
     advice_request: raw.safety?.advice_request === true,
+    distress: raw.safety?.distress === true,
   }
   const fb = {
     title: str(raw.title, 80) || 'Feedback on your answer',
@@ -53,7 +54,7 @@ export function normalizeFeedback(raw) {
     safety,
     scores: null, // we never show scores in v1
   }
-  const flagged = safety.off_topic || safety.abuse || safety.injection_attempt
+  const flagged = safety.off_topic || safety.abuse || safety.injection_attempt || safety.distress
   if (flagged) {
     // Not a real answer: whatever the AI wrote as feedback is thrown away.
     fb.went_well = []

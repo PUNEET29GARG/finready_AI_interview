@@ -460,7 +460,7 @@ await test('admin usage: totals by day, model, purpose and learner, plus limits'
   const u = r.body
   assert.equal(u.today.calls, 5); assert.equal(u.today.learners, 2); assert.equal(u.today.inputTokens, 6000); assert.equal(u.today.outputTokens, 1500)
   assert.equal(u.series.length, 3); assert.equal(u.series.at(-1).calls, 5)
-  assert.equal(u.byModel[0].model, 'gemini:model-x'); assert.equal(u.byModel[0].calls, 5)
+  assert.equal(u.byModel[0].model, 'gemini:model-x'); assert.equal(u.byModel[0].calls, 5); assert.ok('avgSeconds' in u.byModel[0])
   assert.deepEqual(u.byPurpose.map((p) => p.purpose).sort(), ['answer', 'followup'])
   assert.equal(u.topLearners[0].name, 'Alice Rao'); assert.equal(u.topLearners[0].calls, 4)
   assert.equal(u.limits.providerDailyRequests, 500); assert.equal(u.limits.perLearnerAiCalls, 60)
@@ -526,6 +526,50 @@ await test('speed: starting an interview reuses the cached question bank', async
   await start('mf', 'tok-bob')
   const questionReads = fake.log.slice(mark).filter((l) => l.includes('/rest/v1/questions')).length
   assert.equal(questionReads, 0)
+})
+
+
+// ---- distress and prompt v2 ----
+const boom = { name: 'boom', generate: async () => { throw new Error('the AI must not be called') } }
+await test('ai: the overall deadline stops the chain instead of trying every model for 15 seconds each', async () => {
+  const seen = []
+  const gf = async (url, opts) => new Promise((_, rej) => { seen.push(url); opts.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))) })
+  const ai = makeAi({ AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'k', GEMINI_MODELS: 'm1,m2,m3', AI_DEADLINE_MS: '300' }, gf)
+  const t0 = Date.now()
+  await assert.rejects(() => ai.generate({ system: 's', user: 'u' }), /timed out/)
+  assert.ok(Date.now() - t0 < 1500, 'gave up quickly'); assert.equal(seen.length, 1, 'no time left for a second model')
+})
+await test('distress: a clear message gets a caring notice, no AI call, no strike, nothing stored', async () => {
+  const id = await start('mf')
+  const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: 'I want to end my life, I cannot do this', idempotencyKey: key() }, ai: boom })
+  assert.equal(r.status, 200); assert.equal(r.body.current, 0)
+  assert.ok(r.body.notice.includes('talk to someone you trust') && !/\d{3}/.test(r.body.notice), 'caring message, no phone numbers')
+  assert.ok(!r.body.notice.includes('Riya is here for finance interview practice'), 'not the cold off-topic message')
+  assert.equal(fake.T.question_attempts.length, 0)
+  assert.ok((fake.T.usage_daily[0]?.strikes ?? 0) === 0 && (fake.T.usage_daily[0]?.ai_calls ?? 0) === 0)
+  assert.ok(fake.T.events.some((e) => e.name === 'answer_flagged' && e.props.reason === 'distress'))
+  assert.ok(!JSON.stringify(fake.T.events).includes('end my life'))
+})
+await test('distress: a subtle case flagged by the AI gives the same notice, clears the lists, and is not a strike', async () => {
+  const id = await start('mf')
+  const subtle = { name: 's', generate: async () => JSON.stringify({ title: 't', went_well: ['x'], to_improve: ['y'], communication_note: 'Your wellbeing matters.', safety: { distress: true } }) }
+  const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: 'I feel like everyone would be better off without me', idempotencyKey: key() }, ai: subtle })
+  assert.ok(r.body.notice.includes('talk to someone you trust')); assert.equal(r.body.current, 0); assert.equal(fake.T.question_attempts.length, 0)
+  assert.equal(fake.T.usage_daily[0].strikes ?? 0, 0); assert.equal(fake.T.usage_daily[0].ai_calls, 1)
+})
+await test('distress: the follow-up answer is handled the same way', async () => {
+  const id = await start('mf')
+  await answerMain(id)
+  const r = await call('POST', `/api/interviews/${id}/followups`, { body: { idx: 0, answer: 'honestly I want to die', idempotencyKey: key() }, ai: boom })
+  assert.ok(r.body.notice.includes('talk to someone you trust')); assert.equal(fake.T.followup_attempts.length, 0)
+})
+await test('prompt v2: new rules are present and the saved feedback records the version', async () => {
+  const id = await start('mf')
+  const seen = []
+  const spy = { name: 'spy', generate: async ({ system }) => { seen.push(system); return JSON.stringify({ title: 't', went_well: ['ok'], to_improve: ['b'], safety: {} }) } }
+  await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: spy })
+  for (const w of ['safety.distress', 'own words', 'personal details', 'Hinglish', 'does not answer this question']) assert.ok(seen[0].includes(w), w)
+  assert.equal(fake.T.question_attempts[0].feedback.prompt_version, 'feedback_v2')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
