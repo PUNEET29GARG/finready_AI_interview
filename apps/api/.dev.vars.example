@@ -11,3 +11,4 @@ SUPABASE_SECRET_KEY=paste-the-secret-key-here
 # GEMINI_DAILY_REQUESTS=500
 # One line per request in the API window (time and database calls). Set to 0 to silence it:
 # LOG_TIMING=0
+# AI_DEADLINE_MS=25000   (optional: the most time, in milliseconds, all AI models together may take for one answer)

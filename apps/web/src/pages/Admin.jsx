@@ -138,7 +138,7 @@ function Usage({ days }) {
       <div className="grid gap-5 min-[900px]:grid-cols-2">
         <Card className="flex flex-col gap-3">
           <h2 className="m-0 text-[19px] font-bold">Which model answered</h2>
-          <Table head={['Model', 'Calls', 'Tokens in', 'Tokens out']} rows={u.byModel.map((m) => [m.model, n(m.calls), n(m.inputTokens), n(m.outputTokens)])} />
+          <Table head={['Model', 'Calls', 'Avg seconds', 'Tokens in', 'Tokens out']} rows={u.byModel.map((m) => [m.model, n(m.calls), m.avgSeconds === null || m.avgSeconds === undefined ? '-' : m.avgSeconds.toFixed(1), n(m.inputTokens), n(m.outputTokens)])} />
         </Card>
         <Card className="flex flex-col gap-3">
           <h2 className="m-0 text-[19px] font-bold">Answer or follow-up</h2>

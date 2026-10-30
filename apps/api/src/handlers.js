@@ -3,7 +3,7 @@ import { ApiError } from './lib/http.js'
 import { getUser, deleteAuthUser } from './lib/supabase.js'
 import { makeAi } from './lib/ai.js'
 import { generateFeedback, generateFollowUpFeedback } from './lib/feedback.js'
-import { MAX_ANSWER_CHARS, MAX_STRIKES_PER_DAY, looksLikeInjection, looksLikeSmallTalk } from './lib/guard.js'
+import { MAX_ANSWER_CHARS, MAX_STRIKES_PER_DAY, looksLikeDistress, looksLikeInjection, looksLikeSmallTalk } from './lib/guard.js'
 import { istDay } from './lib/dates.js'
 import { clearCaches, getCached, setCached } from './lib/cache.js'
 
@@ -193,6 +193,10 @@ async function trackNow(ctx, name, props) {
 // Adds one to today's AI-call count without making the learner wait for it.
 const bumpAi = (ctx) => defer(ctx, bump(ctx, { ai: 1 }).catch((e) => console.error('usage count failed:', e.message)))
 
+// Shown instead of feedback when a learner seems to be struggling. No strike, no AI feedback.
+const DISTRESS_MSG =
+  'It sounds like things feel heavy right now, and that matters more than any interview. Please take a break and talk to someone you trust. Practice will be here whenever you are ready.'
+
 const dailyInterviews = (ctx) => num(ctx.env.DAILY_INTERVIEWS, 3)
 const dailyAiCalls = (ctx) => num(ctx.env.DAILY_AI_CALLS, 60)
 
@@ -366,10 +370,14 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
     `${lead} Riya is here for finance interview practice, so please answer this one: "${currentQuestion}"`
   const unsafeMsg = `Please answer the interview question only: "${currentQuestion}". Abusive messages, or messages that try to change Riya's instructions, are not accepted. Repeating them pauses practice for today.`
 
-  const notice = async (message, strike) => {
+  const notice = async (message, strike, reason = strike ? 'unsafe' : 'off_topic') => {
     if (strike) await bump(ctx, { strikes: 1 })
-    await track(ctx, 'answer_flagged', { reason: strike ? 'unsafe' : 'off_topic' })
+    await track(ctx, 'answer_flagged', { reason })
     return { ...(await interviewView(ctx, interview, pre)), notice: message }
+  }
+
+  if (looksLikeDistress(answer)) {
+    return notice(DISTRESS_MSG, false, 'distress')
   }
 
   if (looksLikeInjection(answer)) {
@@ -406,6 +414,9 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
   await bumpAi(ctx)
   await logAi(ctx, { interviewId: interview.id, purpose: 'answer', ok: true, ms: Date.now() - t0, fb })
 
+  if (fb.safety.distress) {
+    return notice(DISTRESS_MSG, false, 'distress')
+  }
   if (fb.safety.injection_attempt || fb.safety.abuse) {
     return notice(unsafeMsg, true)
   }
@@ -473,12 +484,13 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
   const offTopicMsg = (lead = 'That does not answer the question.') =>
     `${lead} Riya is here for finance interview practice, so please answer the follow-up: "${fq.question}"`
   const unsafeMsg = `Please answer the follow-up question only: "${fq.question}". Abusive messages, or messages that try to change Riya's instructions, are not accepted. Repeating them pauses practice for today.`
-  const notice = async (message, strike) => {
+  const notice = async (message, strike, reason = strike ? 'unsafe' : 'off_topic') => {
     if (strike) await bump(ctx, { strikes: 1 })
-    await track(ctx, 'answer_flagged', { reason: strike ? 'unsafe' : 'off_topic' })
+    await track(ctx, 'answer_flagged', { reason })
     return { ...(await interviewView(ctx, interview, pre)), notice: message }
   }
 
+  if (looksLikeDistress(answer)) return notice(DISTRESS_MSG, false, 'distress')
   if (looksLikeInjection(answer)) return notice(unsafeMsg, true)
   if (looksLikeSmallTalk(answer)) return notice(offTopicMsg('That is a greeting, not an answer.'), false)
 
@@ -505,6 +517,7 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
   await bumpAi(ctx)
   await logAi(ctx, { interviewId: interview.id, purpose: 'followup', ok: true, ms: Date.now() - t0, fb })
 
+  if (fb.safety.distress) return notice(DISTRESS_MSG, false, 'distress')
   if (fb.safety.injection_attempt || fb.safety.abuse) return notice(unsafeMsg, true)
   if (fb.safety.off_topic) return notice(offTopicMsg(), false)
 
@@ -548,13 +561,17 @@ router.add('GET', '/api/admin/usage', async (ctx) => {
   const rows = await ctx.db.select('ai_calls', { filters: { created_at: `gte.${istStart(ctx.now, days - 1)}` }, order: 'created_at.asc', limit: 20000 })
   const names = Object.fromEntries((await ctx.db.select('profiles', { select: 'id,name', limit: 2000 })).map((p) => [p.id, p.name]))
   const today = istDay(ctx.now)
-  const blank = () => ({ calls: 0, failed: 0, input: 0, output: 0, users: new Set() })
+  const blank = () => ({ calls: 0, failed: 0, input: 0, output: 0, users: new Set(), msSum: 0, msN: 0 })
   const add = (t, r) => {
     t.calls++
     if (!r.ok) t.failed++
     t.input += r.input_tokens
     t.output += r.output_tokens
     t.users.add(r.user_id)
+    if (Number.isFinite(Number(r.ms)) && r.ms !== null) {
+      t.msSum += Number(r.ms)
+      t.msN++
+    }
   }
   const byDay = {}, byModel = {}, byPurpose = {}, byUser = {}
   for (const r of rows) {
@@ -574,7 +591,7 @@ router.add('GET', '/api/admin/usage', async (ctx) => {
     days,
     today: { day: today, ...plain(byDay[today] ?? blank()) },
     series,
-    byModel: Object.entries(byModel).map(([model, t]) => ({ model, ...plain(t) })).sort((a, b) => b.calls - a.calls),
+    byModel: Object.entries(byModel).map(([model, t]) => ({ model, ...plain(t), avgSeconds: t.msN ? Math.round(t.msSum / t.msN / 100) / 10 : null })).sort((a, b) => b.calls - a.calls),
     byPurpose: Object.entries(byPurpose).map(([purpose, t]) => ({ purpose, ...plain(t) })),
     topLearners: Object.entries(byUser)
       .map(([id, t]) => ({ name: names[id] || 'Learner', code: id.slice(0, 6), ...plain(t) }))

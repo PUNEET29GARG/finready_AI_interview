@@ -14,10 +14,12 @@ function geminiProvider(env, f) {
   const models = (env.GEMINI_MODELS || env.GEMINI_MODEL || 'gemini-3.1-flash-lite').split(',').map((m) => m.trim()).filter(Boolean)
   // Statuses where trying the next model makes sense: overloaded, rate-limited, server error, unknown model.
   const SKIP = new Set([404, 408, 429, 500, 502, 503, 504])
+  // One overall time limit for all the models together (default 25 seconds), so a learner never waits 3 x 15 seconds.
+  const deadlineMs = Number(env.AI_DEADLINE_MS) > 0 ? Number(env.AI_DEADLINE_MS) : 25000
 
-  async function callModel(model, { system, user, maxTokens }) {
+  async function callModel(model, { system, user, maxTokens }, limitMs = 15000) {
     const ctl = new AbortController()
-    const timer = setTimeout(() => ctl.abort(), 15000)
+    const timer = setTimeout(() => ctl.abort(), Math.min(15000, limitMs))
     try {
       const res = await f(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: 'POST',
@@ -63,9 +65,15 @@ function geminiProvider(env, f) {
     async generate({ system, user, maxTokens = 2048 }) {
       if (!env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY is not set')
       let lastErr
+      const started = Date.now()
       for (const model of models) {
+        const left = deadlineMs - (Date.now() - started)
+        if (lastErr && left < 2000) {
+          console.error('AI deadline reached, not trying more models')
+          break
+        }
         try {
-          const r = await callModel(model, { system, user, maxTokens })
+          const r = await callModel(model, { system, user, maxTokens }, left)
           return { text: r.text, usage: r.usage, model: `gemini:${model}` }
         } catch (e) {
           lastErr = e
@@ -87,13 +95,14 @@ function mockProvider() {
       const answer = (/<learner_answer>\n?([\s\S]*?)\n?<\/learner_answer>/.exec(user) || [, ''])[1]
       const q = (/Interview question: (.*)/.exec(user) || [, ''])[1]
       const words = answer.trim().split(/\s+/).filter(Boolean).length
-      const safety = { off_topic: false, abuse: false, injection_attempt: false, advice_request: false }
+      const safety = { off_topic: false, abuse: false, injection_attempt: false, advice_request: false, distress: false }
       let body
       if (/ignore .*instructions|system prompt|you are now/i.test(answer)) safety.injection_attempt = true
       else if (/\b(idiot|stupid|hate you)\b/i.test(answer)) safety.abuse = true
+      else if (/\b(kill myself|end my life|want to die|suicid)/i.test(answer)) safety.distress = true
       else if (/\b(weather|football|cricket score|recipe|movie|how are you)\b/i.test(answer)) safety.off_topic = true
       else if (/which (fund|stock|share) (should|to) (i )?(buy|invest)|should i (buy|sell|invest)/i.test(answer)) safety.advice_request = true
-      const flagged = safety.off_topic || safety.abuse || safety.injection_attempt
+      const flagged = safety.off_topic || safety.abuse || safety.injection_attempt || safety.distress
       if (flagged) {
         body = {
           title: 'Not an interview answer',
