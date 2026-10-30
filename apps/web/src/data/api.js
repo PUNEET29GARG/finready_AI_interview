@@ -8,19 +8,40 @@ import * as real from './realApi.js'
 
 const impl = hasBackend ? real : mock
 
+// A short-lived memory of answers to read-only calls, so moving between pages feels instant.
+// Anything that changes data (starting, answering, deleting, saving preferences) empties it, and so
+// does signing in or out, so a screen never shows old numbers after you act or switch account.
+const memory = new Map()
+const cached = (key, ms, load) => {
+  const hit = memory.get(key)
+  if (hit && Date.now() - hit.at < ms) return hit.promise.then((d) => structuredClone(d))
+  const promise = load()
+  memory.set(key, { at: Date.now(), promise })
+  promise.catch(() => memory.delete(key))
+  return promise.then((d) => structuredClone(d))
+}
+export const clearApiCache = () => memory.clear()
+const changes = (fn) => async (...a) => {
+  try {
+    return await fn(...a)
+  } finally {
+    memory.clear()
+  }
+}
+
 export const getFeatureFlags = async () => ({ ...FLAGS })
-export const getHome = (...a) => impl.getHome(...a)
-export const listTopics = (...a) => impl.listTopics(...a)
-export const startInterview = (...a) => impl.startInterview(...a)
-export const getInterview = (...a) => impl.getInterview(...a)
-export const submitAnswer = (...a) => impl.submitAnswer(...a)
+export const getHome = (...a) => cached('home', 20_000, () => impl.getHome(...a))
+export const listTopics = (...a) => cached('topics', 30_000, () => impl.listTopics(...a))
+export const startInterview = changes((...a) => impl.startInterview(...a))
+export const getInterview = (...a) => impl.getInterview(...a) // always fresh: it is the live interview
+export const submitAnswer = changes((...a) => impl.submitAnswer(...a))
+export const submitFollowUp = changes((...a) => impl.submitFollowUp(...a))
 export const getAdminUsage = (...a) => impl.getAdminUsage(...a)
 export const getAdminFunnel = (...a) => impl.getAdminFunnel(...a)
 export const trackAppOpen = (...a) => impl.trackAppOpen(...a)
-export const submitFollowUp = (...a) => impl.submitFollowUp(...a)
-export const listHistory = (...a) => impl.listHistory(...a)
-export const getHistoryItem = (...a) => impl.getHistoryItem(...a)
-export const deleteInterview = (...a) => impl.deleteInterview(...a)
-export const getAccount = (...a) => impl.getAccount(...a)
-export const updatePreferences = (...a) => impl.updatePreferences(...a)
-export const deleteAccount = (...a) => impl.deleteAccount(...a)
+export const listHistory = (...a) => cached('history:' + (a[0] ?? 'all'), 20_000, () => impl.listHistory(...a))
+export const getHistoryItem = (...a) => cached('review:' + a[0], 60_000, () => impl.getHistoryItem(...a))
+export const deleteInterview = changes((...a) => impl.deleteInterview(...a))
+export const getAccount = (...a) => cached('account', 60_000, () => impl.getAccount(...a))
+export const updatePreferences = changes((...a) => impl.updatePreferences(...a))
+export const deleteAccount = changes((...a) => impl.deleteAccount(...a))
