@@ -7,7 +7,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { makeAi } from '../src/lib/ai.js'
 import { generateFeedback } from '../src/lib/feedback.js'
-import { PROMPT_VERSION } from '../src/prompts/feedback_v2.js'
+import { PROMPT_VERSION } from '../src/prompts/feedback_v3.js'
 
 const real = process.argv.includes('--real')
 const only = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7)

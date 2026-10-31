@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import { primeSpeech } from '../lib/voice.js'
 import Icon from '../components/Icon.jsx'
 import Riya from '../components/Riya.jsx'
 import { Card, Chip, ErrorBox, Loading, btnPrimary, formatDate, useLoad } from '../components/ui.jsx'
@@ -52,7 +53,7 @@ export default function Home() {
               ))}
             </div>
             <div>
-              <Link to={`/interview/${u.id}`} className={btnPrimary}>
+              <Link to={`/interview/${u.id}`} onClick={primeSpeech} className={btnPrimary}>
                 Continue interview
                 <Icon name="arrow" />
               </Link>

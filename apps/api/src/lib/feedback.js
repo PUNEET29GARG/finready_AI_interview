@@ -1,5 +1,5 @@
-import { SYSTEM_PROMPT, PROMPT_VERSION } from '../prompts/feedback_v2.js'
-import { FOLLOWUP_SYSTEM_PROMPT, FOLLOWUP_PROMPT_VERSION } from '../prompts/followup_v2.js'
+import { SYSTEM_PROMPT, PROMPT_VERSION } from '../prompts/feedback_v3.js'
+import { FOLLOWUP_SYSTEM_PROMPT, FOLLOWUP_PROMPT_VERSION } from '../prompts/followup_v3.js'
 
 export function buildUserMessage({ topicName, question, keyPoints, expertAnswer, commonMistakes = [], answer }) {
   const safeAnswer = answer.replaceAll('</learner_answer>', '[/learner_answer]')
@@ -119,9 +119,21 @@ async function runFeedback({ ai, system, version, base, afterNormalize }) {
   throw Object.assign(new Error(`AI feedback failed: ${lastErr}`), { usage, tries })
 }
 
-export function generateFeedback({ ai, topicName, question, keyPoints, expertAnswer, commonMistakes, answer }) {
+// A follow-up is only worth asking when the answer was good enough. The AI is told this in the prompt;
+// this check makes sure of it, so a wrong or thin answer never gets a follow-up. minPercent is the share of
+// key points the answer must cover (default 55, setting FOLLOWUP_MIN_PERCENT).
+export function limitFollowUp(fb, keyPoints, minPercent = 55) {
+  if (!fb.follow_up?.ask) return
+  const covered = fb.key_points_covered.length
+  const missed = fb.key_points_missed.length
+  const share = covered + missed > 0 ? (covered / (covered + missed)) * 100 : null
+  const wrong = /not correct|incorrect/i.test(fb.correctness || '')
+  if (wrong || (keyPoints?.length && share !== null && share < minPercent)) fb.follow_up = { ask: false, question: '' }
+}
+
+export function generateFeedback({ ai, topicName, question, keyPoints, expertAnswer, commonMistakes, answer, followUpMinPercent = 55 }) {
   const base = buildUserMessage({ topicName, question, keyPoints, expertAnswer, commonMistakes, answer })
-  return runFeedback({ ai, system: SYSTEM_PROMPT, version: PROMPT_VERSION, base })
+  return runFeedback({ ai, system: SYSTEM_PROMPT, version: PROMPT_VERSION, base, afterNormalize: (fb) => limitFollowUp(fb, keyPoints, followUpMinPercent) })
 }
 
 // Feedback on the answer to a follow-up question. It never asks a further follow-up.

@@ -5,7 +5,7 @@ import Riya from '../components/Riya.jsx'
 import { Card, ErrorBox, Loading, Segmented, btnOutline, useLoad } from '../components/ui.jsx'
 import { getAccount, getInterview, submitAnswer, submitFollowUp } from '../data/api.js'
 import VoiceHelp from '../components/VoiceHelp.jsx'
-import { canListen, canSpeak, listen, micErrorMessage, speak, stopSpeaking } from '../lib/voice.js'
+import { canListen, canSpeak, ensureMicrophone, isMobile, listen, micErrorMessage, primeSpeech, speak, stopSpeaking } from '../lib/voice.js'
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()))
 const VOICE_READY = canListen // speech-to-text needs Chrome or Edge
@@ -28,6 +28,7 @@ export default function Interview() {
   const recRef = useRef(null)
   const baseRef = useRef('')
   const [micError, setMicError] = useState(null)
+  const [speakBlocked, setSpeakBlocked] = useState(false) // the phone did not let the question play by itself
   const [notice, setNotice] = useState(null)
   // After an answer is saved we keep that question on screen until the learner presses Next.
   const [pending, setPending] = useState(null) // { index, answer }
@@ -80,8 +81,16 @@ export default function Interview() {
     if (!(questionText && readAloud && canSpeak)) return undefined
     let cancel = () => {}
     let spoken = false
+    setSpeakBlocked(false)
     const start = () => {
-      cancel = speak(questionText, { delay: 1200, onStart: () => (spoken = true) })
+      cancel = speak(questionText, {
+        delay: 1200,
+        onStart: () => {
+          spoken = true
+          setSpeakBlocked(false)
+        },
+        onBlocked: () => setSpeakBlocked(true),
+      })
     }
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') cancel()
@@ -116,13 +125,19 @@ export default function Interview() {
   const feedbackIndex = Object.keys(iv.feedback).map(Number).sort((a, b) => a - b).pop()
   const fb = feedbackIndex !== undefined ? iv.feedback[feedbackIndex] : null
 
-  function toggleRecord() {
+  async function toggleRecord() {
     setMicError(null)
     if (rec.state === 'recording') {
       recRef.current?.stop()
       return
     }
     stopSpeaking()
+    // Ask for the microphone first, so a phone shows its normal allow question (and not just a desktop-style message).
+    const problem = await ensureMicrophone()
+    if (problem) {
+      setMicError(micErrorMessage(problem))
+      return
+    }
     baseRef.current = answer ? answer.trimEnd() + ' ' : ''
     setRec({ state: 'recording', seconds: 0 })
     try {
@@ -160,6 +175,7 @@ export default function Interview() {
   }
 
   function nextQuestion() {
+    primeSpeech()
     setPending(null)
     setFollowSkipped(false)
     setNotice(null)
@@ -258,11 +274,13 @@ export default function Interview() {
               </span>
               <p className="m-0 text-2xl font-bold leading-[1.4] tracking-[-0.01em]">{shownText}</p>
               <div className="flex flex-wrap items-center gap-2.5">
-                <button type="button" onClick={() => speak(shownText, { onError: () => setMicError('Sound could not play. Check your volume and that this tab is not muted, then try again.') })} disabled={!canSpeak} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[#3A3A3A] bg-dark-raised px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">
+                <button type="button" onClick={() => speak(shownText, { onStart: () => setSpeakBlocked(false), onError: () => setMicError('Sound could not play. Check your volume and that this tab is not muted, then try again.') })} disabled={!canSpeak} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[#3A3A3A] bg-dark-raised px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">
                   <Icon name="volume" />
                   Play question again
                 </button>
-                <span className="text-[13px] text-nav-muted">{canSpeak ? 'Press to hear the question.' : 'Your browser cannot read aloud.'}</span>
+                <span className={`text-[13px] ${speakBlocked ? 'font-bold text-orange' : 'text-nav-muted'}`}>
+                  {!canSpeak ? 'Your browser cannot read aloud.' : speakBlocked ? (isMobile ? 'Your phone needs a tap before it can read aloud. Press Play question.' : 'Press Play question to hear it.') : 'Press to hear the question.'}
+                </span>
               </div>
             </div>
           </section>

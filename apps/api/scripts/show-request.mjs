@@ -1,7 +1,7 @@
 // Prints exactly what we send to the AI for one sample answer. Nothing is sent anywhere.
 //   npm run show-request
 import { readFileSync } from 'node:fs'
-import { SYSTEM_PROMPT } from '../src/prompts/feedback_v2.js'
+import { SYSTEM_PROMPT } from '../src/prompts/feedback_v3.js'
 import { buildUserMessage } from '../src/lib/feedback.js'
 
 const data = JSON.parse(readFileSync(new URL('../content/questions.json', import.meta.url), 'utf8'))

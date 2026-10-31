@@ -4,7 +4,7 @@ import Icon from '../components/Icon.jsx'
 import VoiceHelp from '../components/VoiceHelp.jsx'
 import { Card, ErrorBox, Loading, PageHeader, btnPrimary, useLoad } from '../components/ui.jsx'
 import { listTopics, startInterview } from '../data/api.js'
-import { canListen, canSpeak, speak, testMicrophone, voiceCount } from '../lib/voice.js'
+import { canListen, canSpeak, primeSpeech, speak, testMicrophone, voiceCount } from '../lib/voice.js'
 
 const POINTS = ['5 main questions', 'Up to 1 follow-up per question', 'Feedback after every answer', 'Answer by speaking or typing']
 
@@ -53,6 +53,7 @@ export default function InterviewSetup() {
   const limitReached = data.quota.left <= 0
 
   async function start() {
+    primeSpeech() // a tap now lets a phone read the first question aloud
     setStarting(true)
     setStartError(null)
     try {
@@ -152,7 +153,11 @@ export default function InterviewSetup() {
             {!starting && <Icon name="arrow" />}
           </button>
           <span className="text-center text-xs text-ink-3">
-            {limitReached ? `You have used all ${data.quota.total} interviews for today` : `${data.quota.left} of ${data.quota.total} interviews left today`}
+            {data.quota.unlimited
+              ? 'No daily limit for admins'
+              : limitReached
+                ? `You have used all ${data.quota.total} interviews for today`
+                : `${data.quota.left} of ${data.quota.total} interviews left today`}
           </span>
         </Card>
       </div>

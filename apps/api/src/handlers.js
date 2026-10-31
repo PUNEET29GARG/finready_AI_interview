@@ -198,6 +198,7 @@ const DISTRESS_MSG =
   'It sounds like things feel heavy right now, and that matters more than any interview. Please take a break and talk to someone you trust. Practice will be here whenever you are ready.'
 
 const dailyInterviews = (ctx) => num(ctx.env.DAILY_INTERVIEWS, 3)
+const followUpMin = (ctx) => num(ctx.env.FOLLOWUP_MIN_PERCENT, 55)
 const dailyAiCalls = (ctx) => num(ctx.env.DAILY_AI_CALLS, 60)
 
 function shuffle(a) {
@@ -278,7 +279,7 @@ router.add('GET', '/api/topics', async (ctx) => {
     unfinished: inProgress
       ? { id: inProgress.id, topicId: inProgress.topic_id, topic: names[inProgress.topic_id] ?? 'Interview', step: inProgress.current_index + 1, total: inProgress.total }
       : null,
-    quota: { left: Math.max(0, dailyInterviews(ctx) - usage.interviews_started), total: dailyInterviews(ctx) },
+    quota: isAdmin(ctx) ? { left: 999, total: 999, unlimited: true } : { left: Math.max(0, dailyInterviews(ctx) - usage.interviews_started), total: dailyInterviews(ctx) },
   }
 })
 
@@ -298,7 +299,7 @@ router.add('POST', '/api/interviews', async (ctx, _p, body) => {
   if (!topic) throw new ApiError(400, 'BAD_REQUEST', 'Pick a topic to start.')
   if (existing) return { id: existing.id }
 
-  if (usage.interviews_started >= dailyInterviews(ctx)) {
+  if (!isAdmin(ctx) && usage.interviews_started >= dailyInterviews(ctx)) {
     await track(ctx, 'limit_hit', { kind: 'interviews' })
     throw new ApiError(429, 'LIMIT', `You have used all ${dailyInterviews(ctx)} interviews for today. Come back tomorrow.`)
   }
@@ -357,10 +358,10 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
 
   if (interview.status === 'completed') throw new ApiError(409, 'CONFLICT', 'This interview is already finished.')
 
-  if (usage.strikes >= MAX_STRIKES_PER_DAY) {
+  if (!isAdmin(ctx) && usage.strikes >= MAX_STRIKES_PER_DAY) {
     throw new ApiError(403, 'SAFETY_BLOCK', 'Practice is paused for today because of repeated off-topic or unsafe messages. Please come back tomorrow.')
   }
-  if (usage.ai_calls >= dailyAiCalls(ctx)) {
+  if (!isAdmin(ctx) && usage.ai_calls >= dailyAiCalls(ctx)) {
     await track(ctx, 'limit_hit', { kind: 'ai' })
     throw new ApiError(429, 'LIMIT', 'You have reached today\'s practice limit. Come back tomorrow.')
   }
@@ -404,6 +405,7 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
       expertAnswer: question.expert_answer ?? null,
       commonMistakes: question.common_mistakes ?? [],
       answer,
+      followUpMinPercent: followUpMin(ctx),
     })
   } catch (e) {
     console.error(e.message)
@@ -473,10 +475,10 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
 
   if (already) return interviewView(ctx, interview, pre) // answered before (for example on another device)
 
-  if (usage.strikes >= MAX_STRIKES_PER_DAY) {
+  if (!isAdmin(ctx) && usage.strikes >= MAX_STRIKES_PER_DAY) {
     throw new ApiError(403, 'SAFETY_BLOCK', 'Practice is paused for today because of repeated off-topic or unsafe messages. Please come back tomorrow.')
   }
-  if (usage.ai_calls >= dailyAiCalls(ctx)) {
+  if (!isAdmin(ctx) && usage.ai_calls >= dailyAiCalls(ctx)) {
     await track(ctx, 'limit_hit', { kind: 'ai' })
     throw new ApiError(429, 'LIMIT', 'You have reached today\'s practice limit. Come back tomorrow.')
   }

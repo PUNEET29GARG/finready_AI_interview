@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import Icon from '../components/Icon.jsx'
 import { Card, Chip, ConfirmDialog, ErrorBox, Loading, PageHeader, Segmented, formatDate, useLoad } from '../components/ui.jsx'
 import { deleteInterview, getHistoryItem, listHistory } from '../data/api.js'
+import { primeSpeech } from '../lib/voice.js'
 
 const FILTERS = [
   { value: 'all', label: 'All' },
@@ -10,7 +11,7 @@ const FILTERS = [
   { value: 'in_progress', label: 'In progress' },
 ]
 
-const COLS = 'grid grid-cols-[2.2fr_1.2fr_1.2fr_1.5fr_1.3fr] gap-3'
+const COLS = 'grid grid-cols-[2fr_1.1fr_1.1fr_1.3fr_2.1fr] gap-3'
 
 export default function History() {
   const [filter, setFilter] = useState('all')
@@ -88,9 +89,14 @@ export default function History() {
                   </span>
                   <span className="text-sm text-ink-2">{formatDate(r.availableUntil)}</span>
                   <div className="flex items-center justify-end gap-1.5">
-                    <Link to={r.status === 'completed' ? `/history/${r.id}` : `/interview/${r.id}`} className="text-sm font-bold">
-                      {r.status === 'completed' ? 'Open' : 'Resume'}
+                    <Link to={`/history/${r.id}`} className="text-sm font-bold">
+                      View feedback
                     </Link>
+                    {r.status !== 'completed' && (
+                      <Link to={`/interview/${r.id}`} onClick={primeSpeech} className="text-sm font-bold text-orange-text">
+                        Resume
+                      </Link>
+                    )}
                     <button
                       type="button"
                       aria-label={`Delete ${r.topic} interview`}
@@ -121,6 +127,11 @@ export default function History() {
                 <span className="rounded-md bg-line-soft px-2 py-[3px] text-[11px] font-bold text-ink-2">AI-generated feedback</span>
               </div>
               {d.lines.length === 0 && <p className="m-0 text-sm text-ink-2">No answers yet.</p>}
+              {d.status !== 'completed' && d.lines.length > 0 && (
+                <p className="m-0 text-xs text-ink-3">
+                  You have answered {d.answered} of {d.total} questions so far. The questions you have not reached yet are not shown.
+                </p>
+              )}
               <ol className="m-0 flex list-none flex-col gap-2.5 p-0">
                 {d.lines.map((l, i) => (
                   <li key={l.q} className="flex flex-col gap-1 rounded-xl border border-line-soft bg-field px-3.5 py-3">
@@ -134,11 +145,20 @@ export default function History() {
                 ))}
               </ol>
               <Link
-                to={d.status === 'completed' ? `/history/${d.id}` : `/interview/${d.id}`}
+                to={`/history/${d.id}`}
                 className="inline-flex min-h-11 items-center justify-center rounded-xl bg-ink px-4 py-3 text-sm font-bold text-white no-underline hover:no-underline"
               >
-                {d.status === 'completed' ? 'Open full review' : 'Resume interview'}
+                Open full feedback
               </Link>
+              {d.status !== 'completed' && (
+                <Link
+                  to={`/interview/${d.id}`}
+                  onClick={primeSpeech}
+                  className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line-input bg-white px-4 py-3 text-sm font-bold text-ink no-underline hover:no-underline"
+                >
+                  Resume interview
+                </Link>
+              )}
             </>
           )}
         </Card>

@@ -80,7 +80,7 @@ export async function listTopics() {
       const u = db.interviews.find((i) => i.status === 'in_progress')
       return u ? { id: u.id, topicId: u.topicId, topic: topicName(u.topicId), step: (db.running[u.id]?.current ?? u.answered) + 1, total: u.total } : null
     })(),
-    quota: { left: db.interviewsLeftToday, total: 3 },
+    quota: { left: db.interviewsLeftToday, total: 3 }, // admins see { unlimited: true } from the real API
   }
 }
 
