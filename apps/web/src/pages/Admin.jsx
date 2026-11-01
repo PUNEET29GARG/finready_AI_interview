@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Card, ErrorBox, Loading, PageHeader, Segmented, formatDate, useLoad } from '../components/ui.jsx'
-import { getAdminFunnel, getAdminSettings, getAdminUsage, updateAdminSettings } from '../data/api.js'
+import { getActivityEvents, getActivityFlagged, getActivityFrequency, getActivityLearner, getActivityLearners, getAdminFunnel, getAdminSettings, getAdminUsage, updateAdminSettings } from '../data/api.js'
+import { downloadCsv } from '../lib/csv.js'
 
 // Internal page for the product owner. The server checks the admin email, so a learner who
 // opens this address only sees an error message.
@@ -11,7 +12,7 @@ export default function Admin() {
   const [days, setDays] = useState(7)
   return (
     <>
-      <PageHeader title="Admin" subtitle="For the FinReady team only. Counts only: no learner answers are shown here." />
+      <PageHeader title="Admin" subtitle="For the FinReady team only. Learner answers are shown only where the safety check flagged them." />
       <div className="flex flex-wrap items-center gap-3">
         <Segmented
           label="Section"
@@ -23,6 +24,7 @@ export default function Admin() {
           options={[
             { value: 'usage', label: 'AI usage' },
             { value: 'funnel', label: 'Learner funnel' },
+            { value: 'activity', label: 'Learner activity' },
             { value: 'settings', label: 'Settings' },
           ]}
         />
@@ -35,7 +37,7 @@ export default function Admin() {
           />
         )}
       </div>
-      {tab === 'usage' ? <Usage days={days} /> : tab === 'funnel' ? <Funnel days={days} /> : <Settings />}
+      {tab === 'usage' ? <Usage days={days} /> : tab === 'funnel' ? <Funnel days={days} /> : tab === 'activity' ? <Activity days={days} /> : <Settings />}
     </>
   )
 }
@@ -273,5 +275,222 @@ function Funnel({ days }) {
         {f.truncated && <p className="m-0 text-xs text-danger">Very busy period: only the latest 20,000 events are counted.</p>}
       </Card>
     </>
+  )
+}
+
+const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '-')
+const STATUS_TONE = { 'Comes back': 'bg-field text-success', 'Dropped off': 'bg-red-tint text-danger', New: 'bg-blue-tint text-blue-text', 'Not seen in this period': 'bg-line-soft text-ink-2' }
+
+function CsvButton({ label, onClick }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState(null)
+  return (
+    <span className="inline-flex items-center gap-2">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true)
+          setErr(null)
+          try {
+            await onClick()
+          } catch (e) {
+            setErr(e)
+          } finally {
+            setBusy(false)
+          }
+        }}
+        className="rounded-[10px] border border-line-input bg-white px-3 py-2 text-[13px] font-bold text-ink disabled:opacity-60"
+      >
+        {busy ? 'Preparing…' : label}
+      </button>
+      {err && <span className="text-xs text-danger">{err.message}</span>}
+    </span>
+  )
+}
+
+function Activity({ days }) {
+  const [view, setView] = useState('learners')
+  return (
+    <>
+      <Segmented
+        label="Activity view"
+        value={view}
+        onChange={setView}
+        options={[
+          { value: 'learners', label: 'Learners' },
+          { value: 'frequency', label: 'Who comes back' },
+          { value: 'flagged', label: 'Flagged answers' },
+        ]}
+      />
+      {view === 'learners' ? <LearnerActivity days={days} /> : view === 'frequency' ? <Frequency /> : <Flagged days={days} />}
+    </>
+  )
+}
+
+function LearnerActivity({ days }) {
+  const { data: d, error, loading, reload } = useLoad(() => getActivityLearners(days), [days])
+  const [q, setQ] = useState('')
+  const [filter, setFilter] = useState('all')
+  const [openId, setOpenId] = useState(null)
+  const list = useMemo(() => {
+    const t = q.trim().toLowerCase()
+    return (d?.learners ?? []).filter((l) => (filter === 'all' || l.status === filter) && (!t || l.email.toLowerCase().includes(t) || l.name.toLowerCase().includes(t)))
+  }, [d, q, filter])
+  if (loading) return <Loading />
+  if (error) return <ErrorBox error={error} onRetry={reload} />
+  const tt = d.totals
+  return (
+    <>
+      <Card className="flex flex-col gap-4">
+        <h2 className="m-0 text-[19px] font-bold">Learners, last {d.days} days</h2>
+        <div className="flex flex-wrap gap-3">
+          <Tile label="Learners" value={n(tt.learners)} sub="signed up" />
+          <Tile label="Come back" value={n(tt.comesBack)} sub="2 or more days, seen this week" />
+          <Tile label="Dropped off" value={n(tt.droppedOff)} sub="not seen for 7 days" />
+          <Tile label="New" value={n(tt.isNew)} sub="one day so far" />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search by name or email"
+            aria-label="Search learners"
+            className="min-h-11 min-w-[220px] flex-1 rounded-[10px] border border-line-input bg-field px-3 text-sm"
+          />
+          <select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter by status" className="min-h-11 rounded-[10px] border border-line-input bg-white px-3 text-sm">
+            <option value="all">All learners</option>
+            <option value="Comes back">Come back</option>
+            <option value="Dropped off">Dropped off</option>
+            <option value="New">New</option>
+            <option value="Not seen in this period">Not seen in this period</option>
+          </select>
+          <CsvButton
+            label="Download learners (CSV)"
+            onClick={() =>
+              downloadCsv(`finready-learners-${d.days}d.csv`, ['Name', 'Email', 'Joined', 'Last seen', 'Active days', 'Status', 'Interviews started', 'Interviews completed', 'Answers', 'Skipped', 'Flagged', 'AI errors', 'Limit hits', 'Device', 'Browser'], list.map((l) => [l.name, l.email, l.joined, l.lastSeen ?? '', l.activeDays, l.status, l.started, l.completed, l.answered, l.skipped, l.flagged, l.aiErrors, l.limitHits, l.device, l.browser]))
+            }
+          />
+          <CsvButton
+            label="Download every event (CSV)"
+            onClick={async () => {
+              const rows = await getActivityEvents(d.days)
+              downloadCsv(`finready-events-${d.days}d.csv`, ['Time', 'Name', 'Email', 'Event', 'Detail', 'Device', 'Browser'], rows.map((r) => [r.at, r.name, r.email, r.event, r.detail, r.device, r.browser]))
+            }}
+          />
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+            <thead>
+              <tr>
+                {['Learner', 'Status', 'Last seen', 'Active days', 'Started', 'Completed', 'Answers', 'Skipped', 'Flagged', 'Device'].map((h, i) => (
+                  <th key={h} className={`border-b border-line-soft px-2 py-2 text-xs font-bold text-ink-3 ${i > 1 ? 'text-right' : ''}`}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((l) => (
+                <tr key={l.id}>
+                  <td className="border-b border-line-soft px-2 py-2">
+                    <button type="button" onClick={() => setOpenId(l.id === openId ? null : l.id)} className="border-0 bg-transparent p-0 text-left font-semibold text-ink underline">
+                      {l.name || '(no name)'}
+                    </button>
+                    <div className="text-xs text-ink-2">{l.email || 'email not recorded yet'}</div>
+                  </td>
+                  <td className="border-b border-line-soft px-2 py-2"><span className={`inline-block rounded-full px-2.5 py-1 text-xs font-bold ${STATUS_TONE[l.status] ?? ''}`}>{l.status}</span></td>
+                  <td className="border-b border-line-soft px-2 py-2 text-right">{when(l.lastSeen)}</td>
+                  {[l.activeDays, l.started, l.completed, l.answered, l.skipped, l.flagged].map((v, i) => (
+                    <td key={i} className="border-b border-line-soft px-2 py-2 text-right tabular-nums">{n(v)}</td>
+                  ))}
+                  <td className="border-b border-line-soft px-2 py-2 text-right text-xs">{l.device ? `${l.device} · ${l.browser}` : '-'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!list.length && <p className="m-0 mt-2 text-sm text-ink-2">No learners match.</p>}
+        </div>
+        <p className="m-0 text-xs text-ink-2">An email shows after that learner next opens the app. Detailed activity is kept for 90 days, then only totals remain.</p>
+        {d.truncated && <p className="m-0 text-xs text-danger">Very busy period: only the latest 20,000 events are counted.</p>}
+      </Card>
+      {openId && <Timeline id={openId} onClose={() => setOpenId(null)} />}
+    </>
+  )
+}
+
+function Timeline({ id, onClose }) {
+  const { data: t, error, loading, reload } = useLoad(() => getActivityLearner(id), [id])
+  return (
+    <Card className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="m-0 text-[19px] font-bold">{t ? `${t.learner.name || 'Learner'} · ${t.learner.email || 'no email yet'}` : 'Timeline'}</h2>
+        <div className="flex gap-2">
+          {t && <CsvButton label="Download timeline (CSV)" onClick={() => downloadCsv(`finready-timeline-${t.learner.id}.csv`, ['Time', 'Event', 'Detail', 'Device', 'Browser'], t.timeline.map((e) => [e.at, e.event, e.detail, e.device, e.browser]))} />}
+          <button type="button" onClick={onClose} className="rounded-[10px] border border-line-input bg-white px-3 py-2 text-[13px] font-bold">Close</button>
+        </div>
+      </div>
+      {loading ? <Loading /> : error ? <ErrorBox error={error} onRetry={reload} /> : (
+        <>
+          <p className="m-0 text-xs text-ink-2">Joined {t.learner.joined}. The latest {t.timeline.length} events, newest first.</p>
+          {t.flagged.length > 0 && (
+            <div className="flex flex-col gap-2 rounded-[14px] bg-red-tint px-4 py-3 text-sm text-danger">
+              <strong>Flagged answers from this learner</strong>
+              {t.flagged.map((f, i) => (
+                <div key={i}><span className="text-xs">{when(f.at)} · {f.kind}</span><div className="whitespace-pre-wrap">{f.answer}</div></div>
+              ))}
+            </div>
+          )}
+          <Table head={['Time', 'Event', 'Detail', 'Device']} rows={t.timeline.map((e) => [when(e.at), e.event.replaceAll('_', ' '), e.detail || '-', e.device ? `${e.device} · ${e.browser}` : '-'])} />
+        </>
+      )}
+    </Card>
+  )
+}
+
+function Frequency() {
+  const { data: f, error, loading, reload } = useLoad(() => getActivityFrequency(), [])
+  if (loading) return <Loading />
+  if (error) return <ErrorBox error={error} onRetry={reload} />
+  return (
+    <>
+      <Card className="flex flex-col gap-3">
+        <h2 className="m-0 text-[19px] font-bold">Active learners each week</h2>
+        <p className="m-0 text-sm text-ink-2">New means their first week with activity. Returning means they were also active in an earlier week.</p>
+        <Table head={['Week starting (Monday)', 'Active', 'New', 'Returning']} rows={[...f.series].reverse().map((w) => [formatDate(w.week), n(w.active), n(w.new), n(w.returning)])} />
+      </Card>
+      <Card className="flex flex-col gap-3">
+        <h2 className="m-0 text-[19px] font-bold">Do they come back?</h2>
+        <p className="m-0 text-sm text-ink-2">Each row is the learners who first appeared that week. The columns show how many of them were active 1, 2, 3 and more weeks later.</p>
+        <Table
+          head={['First week', 'Learners', 'Week 0', '+1', '+2', '+3', '+4', '+5', '+6', '+7']}
+          rows={f.cohorts.map((c) => [formatDate(c.week), n(c.learners), ...c.offsets.map((v) => (v === null ? '' : `${v}%`))])}
+          empty="Not enough activity yet."
+        />
+      </Card>
+    </>
+  )
+}
+
+function Flagged({ days }) {
+  const { data: rows, error, loading, reload } = useLoad(() => getActivityFlagged(days), [days])
+  if (loading) return <Loading />
+  if (error) return <ErrorBox error={error} onRetry={reload} />
+  return (
+    <Card className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="m-0 text-[19px] font-bold">Flagged answers, last {days} days</h2>
+        <CsvButton label="Download (CSV)" onClick={() => downloadCsv(`finready-flagged-${days}d.csv`, ['Time', 'Name', 'Email', 'Reason', 'Where', 'Answer'], rows.map((r) => [r.at, r.name, r.email, r.reason, r.kind, r.answer]))} />
+      </div>
+      <p className="m-0 text-sm text-ink-2">Abusive answers and attempts to change the AI's instructions, with who sent them. Messages from learners who seem to be struggling are never saved.</p>
+      {rows.length === 0 ? <p className="m-0 text-sm text-ink-2">Nothing flagged in this period.</p> : (
+        <div className="flex flex-col gap-3">
+          {rows.map((r, i) => (
+            <div key={i} className="rounded-[14px] border border-line-soft px-4 py-3 text-sm">
+              <div className="flex flex-wrap justify-between gap-2"><strong>{r.name || '(no name)'} · {r.email || 'no email'}</strong><span className="text-xs text-ink-2">{when(r.at)} · {r.kind}</span></div>
+              <div className="mt-1.5 whitespace-pre-wrap text-ink-body">{r.answer}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
   )
 }

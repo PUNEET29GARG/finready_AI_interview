@@ -34,12 +34,13 @@ export function makeDb(env, f = fetch) {
     return text ? JSON.parse(text) : null
   }
 
-  const qs = ({ select, filters = {}, order, limit } = {}) => {
+  const qs = ({ select, filters = {}, order, limit, offset } = {}) => {
     const p = new URLSearchParams()
     if (select) p.set('select', select)
     for (const [k, v] of Object.entries(filters)) p.set(k, v)
     if (order) p.set('order', order)
     if (limit) p.set('limit', String(limit))
+    if (offset) p.set('offset', String(offset))
     return p.toString()
   }
 

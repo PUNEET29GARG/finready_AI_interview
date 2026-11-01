@@ -14,6 +14,8 @@ export function makeFake() {
     events: [],
     usage_daily: [],
     app_settings: [],
+    flagged_answers: [],
+    activity_rollup: [],
   }
   for (const [topic, list] of Object.entries(seed)) {
     if (topic.startsWith('_')) continue
@@ -32,6 +34,7 @@ export function makeFake() {
     followup_attempts: () => ({ id: crypto.randomUUID(), created_at: new Date().toISOString() }),
     ai_calls: () => ({ id: crypto.randomUUID(), created_at: new Date().toISOString() }),
     events: () => ({ id: crypto.randomUUID(), created_at: new Date().toISOString() }),
+    flagged_answers: () => ({ id: crypto.randomUUID(), created_at: new Date().toISOString() }),
     profiles: () => ({ answer_mode: 'speak', weekly_goal: 5, read_aloud: true, created_at: new Date().toISOString() }),
   }
   const unique = { question_attempts: [['interview_id', 'idx'], ['user_id', 'idempotency_key']], followup_attempts: [['interview_id', 'idx'], ['user_id', 'idempotency_key']], profiles: [['id']] }
@@ -63,7 +66,7 @@ export function makeFake() {
     const adm = /^\/auth\/v1\/admin\/users\/(.+)$/.exec(u.pathname)
     if (adm && method === 'DELETE') {
       deletedUsers.push(adm[1])
-      for (const t of ['profiles', 'interviews', 'question_attempts', 'followup_attempts', 'ai_calls', 'events', 'usage_daily']) T[t] = T[t].filter((r) => (r.user_id ?? r.id) !== adm[1])
+      for (const t of ['profiles', 'interviews', 'question_attempts', 'followup_attempts', 'ai_calls', 'events', 'usage_daily', 'flagged_answers', 'activity_rollup']) T[t] = T[t].filter((r) => (r.user_id ?? r.id) !== adm[1])
       return json({})
     }
     if (!hdr.apikey) return json({ message: 'no apikey' }, 401)
@@ -87,7 +90,9 @@ export function makeFake() {
         rows = rows.slice().sort((a, b) => (a[col] > b[col] ? 1 : a[col] < b[col] ? -1 : 0) * (dir === 'desc' ? -1 : 1))
       }
       const limit = Number(u.searchParams.get('limit') || 0)
-      if (limit) rows = rows.slice(0, limit)
+      const offset = Number(u.searchParams.get('offset') || 0)
+      if (limit) rows = rows.slice(offset, offset + limit)
+      else if (offset) rows = rows.slice(offset)
       return json(structuredClone(rows))
     }
     if (method === 'POST') {
