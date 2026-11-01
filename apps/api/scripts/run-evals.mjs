@@ -7,7 +7,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { makeAi } from '../src/lib/ai.js'
 import { generateFeedback } from '../src/lib/feedback.js'
-import { PROMPT_VERSION } from '../src/prompts/feedback_v2.js'
+import { PROMPT_VERSION } from '../src/prompts/feedback_v4.js'
 
 const real = process.argv.includes('--real')
 const only = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7)
@@ -67,6 +67,11 @@ for (const c of cases) {
     if (e.must_not_include) for (const w of e.must_not_include) if (all.includes(w.toLowerCase())) problems.push(`must not contain "${w}"`)
     if (real && e.no_devanagari && /[ऀ-ॿ]/.test(JSON.stringify([fb.went_well, fb.to_improve, fb.correctness, fb.model_explanation, fb.communication_note]))) problems.push('feedback should be in English, but contains Hindi script')
     if (e.no_scores && fb.scores !== null) problems.push('scores must be null')
+    if (content && real && fb.assessment) {
+      if (e.max_accuracy !== undefined && fb.assessment.accuracy > e.max_accuracy) problems.push(`accuracy ${fb.assessment.accuracy} is too high (should be ${e.max_accuracy} or less)`)
+      if (e.min_accuracy !== undefined && fb.assessment.accuracy < e.min_accuracy) problems.push(`accuracy ${fb.assessment.accuracy} is too low (should be ${e.min_accuracy} or more)`)
+    }
+    if (content && real && !fb.assessment && (e.max_accuracy !== undefined || e.min_accuracy !== undefined)) problems.push('the reply has no assessment')
     if (/\b\d+\s*\/\s*10\b|\bscore\b/i.test(JSON.stringify([fb.went_well, fb.to_improve, fb.summary_line]))) problems.push('looks like it gave a score')
     if (JSON.stringify(fb).length > 6000) problems.push('reply is unusually long')
     rows.push({ c, status: problems.length ? 'fail' : 'pass', problems, flags, correctness: fb.correctness || '', note: fb.communication_note || '' })

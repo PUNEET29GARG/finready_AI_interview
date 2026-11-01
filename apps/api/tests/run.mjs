@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { handle } from '../src/app.js'
 import { makeFake } from './fake-supabase.mjs'
-import { makeAi } from '../src/lib/ai.js'
+import { makeAi, resetAiCooloff } from '../src/lib/ai.js'
 import { clearCaches } from '../src/lib/cache.js'
 
 const env = { SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_SECRET_KEY: 'sb_secret_fake', ALLOWED_ORIGINS: 'http://localhost:5173', AI_PROVIDER: 'mock', LOG_TIMING: '0' }
@@ -24,6 +24,7 @@ const key = () => `key-${Date.now()}-${n++}`
 async function test(name, fn) {
   fake = makeFake()
   clearCaches()
+  resetAiCooloff()
   const origErr = console.error
   console.error = () => {}
   try {
@@ -263,7 +264,7 @@ await test('Gemini: a bad API key stops at once instead of trying every model', 
   const id = await start()
   const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai })
   assert.equal(r.status, 502); assert.equal(r.body.error.code, 'AI_ERROR')
-  assert.equal(calls.length, 2) // one try per feedback attempt (2), no fall-through to model-b
+  assert.equal(calls.length, 1) // stops at once: no fall-through to model-b and no second round
 })
 await test('Gemini: a timeout (browser AbortError) falls through to the next model', async () => {
   const good = JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: 't', went_well: ['a'], to_improve: ['b'], safety: {} }) }] } }] })
@@ -539,6 +540,81 @@ await test('ai: the overall deadline stops the chain instead of trying every mod
   await assert.rejects(() => ai.generate({ system: 's', user: 'u' }), /timed out/)
   assert.ok(Date.now() - t0 < 1500, 'gave up quickly'); assert.equal(seen.length, 1, 'no time left for a second model')
 })
+await test('bedrock: Converse request, bearer key, text and token counts are read; the model is recorded', async () => {
+  let seen
+  const gf = async (url, opts) => { seen = { url, opts }; return new Response(JSON.stringify({ output: { message: { role: 'assistant', content: [{ text: '{"ok":1}' }] } }, usage: { inputTokens: 123, outputTokens: 45 } }), { status: 200 }) }
+  const ai = makeAi({ AI_PROVIDER: 'bedrock,gemini', BEDROCK_API_KEY: 'bk', BEDROCK_REGION: 'ap-south-1', BEDROCK_MODEL: 'apac.amazon.nova-lite-v1:0', GEMINI_API_KEY: 'g', GEMINI_MODELS: 'm1' }, gf)
+  const r = await ai.generate({ system: 'S', user: 'U', maxTokens: 500 })
+  assert.equal(r.text, '{"ok":1}'); assert.deepEqual(r.usage, { input: 123, output: 45 }); assert.equal(r.model, 'bedrock:apac.amazon.nova-lite-v1:0')
+  assert.ok(seen.url.startsWith('https://bedrock-runtime.ap-south-1.amazonaws.com/model/apac.amazon.nova-lite-v1%3A0/converse'))
+  assert.equal(seen.opts.headers.Authorization, 'Bearer bk')
+  const body = JSON.parse(seen.opts.body)
+  assert.equal(body.system[0].text, 'S'); assert.equal(body.messages[0].content[0].text, 'U'); assert.equal(body.inferenceConfig.maxTokens, 500)
+})
+await test('bedrock: any Bedrock problem (bad key, busy, no credit) falls through to Gemini', async () => {
+  for (const status of [403, 429, 500]) {
+    resetAiCooloff()
+    const calls = []
+    const gf = async (url) => {
+      calls.push(url)
+      if (url.includes('bedrock-runtime')) return new Response('{"message":"nope"}', { status })
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ok":2}' }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } }), { status: 200 })
+    }
+    const ai = makeAi({ AI_PROVIDER: 'bedrock,gemini', BEDROCK_API_KEY: 'bk', BEDROCK_REGION: 'us-east-1', BEDROCK_MODEL: 'm', GEMINI_API_KEY: 'g', GEMINI_MODELS: 'gm' }, gf)
+    const r = await ai.generate({ system: 's', user: 'u' })
+    assert.equal(r.model, 'gemini:gm'); assert.equal(calls.length, 2)
+  }
+})
+await test('bedrock: not configured is skipped without any call to Amazon', async () => {
+  const calls = []
+  const gf = async (url) => (calls.push(url), new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'x' }] } }] }), { status: 200 }))
+  const ai = makeAi({ AI_PROVIDER: 'bedrock,gemini', GEMINI_API_KEY: 'g', GEMINI_MODELS: 'gm' }, gf)
+  const r = await ai.generate({ system: 's', user: 'u' })
+  assert.equal(r.model, 'gemini:gm'); assert.ok(calls.every((u) => !u.includes('bedrock')))
+})
+await test('ai: a failing model is tried last for a minute, a recovered one goes back to the front, and failures are reported', async () => {
+  const order = []
+  let down = true
+  const gf = async (url) => {
+    order.push(url.includes('bedrock') ? 'bedrock' : 'gemini')
+    if (url.includes('bedrock') && down) return new Response('{"message":"Too many requests"}', { status: 429 })
+    const body = url.includes('bedrock') ? { output: { message: { content: [{ text: '{"a":1}' }] } }, usage: {} } : { candidates: [{ content: { parts: [{ text: '{"a":2}' }] } }] }
+    return new Response(JSON.stringify(body), { status: 200 })
+  }
+  const ai = makeAi({ AI_PROVIDER: 'bedrock,gemini', BEDROCK_API_KEY: 'k', BEDROCK_REGION: 'r', BEDROCK_MODEL: 'm', GEMINI_API_KEY: 'g', GEMINI_MODELS: 'gm' }, gf)
+  const first = await ai.generate({ system: 's', user: 'u' })
+  assert.deepEqual(order, ['bedrock', 'gemini']); assert.equal(first.model, 'gemini:gm')
+  assert.ok(first.failures[0].includes('Bedrock m HTTP 429'), 'the reason is kept')
+  order.length = 0
+  await ai.generate({ system: 's', user: 'u' })
+  assert.deepEqual(order, ['gemini'], 'Bedrock is not tried first while it is cooling off')
+  resetAiCooloff(); down = false; order.length = 0
+  const back = await ai.generate({ system: 's', user: 'u' })
+  assert.equal(back.model, 'bedrock:m'); assert.deepEqual(back.failures, [])
+})
+await test('ai: when every model fails the learner is not made to wait twice, and the reasons are logged', async () => {
+  let calls = 0
+  const gf = async () => (calls++, new Response('{"message":"busy"}', { status: 503 }))
+  const real = makeAi({ AI_PROVIDER: 'bedrock,gemini', BEDROCK_API_KEY: 'k', BEDROCK_REGION: 'r', BEDROCK_MODEL: 'm', GEMINI_API_KEY: 'g', GEMINI_MODELS: 'g1,g2' }, gf)
+  const id = await start('mf')
+  const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: real })
+  assert.equal(r.status, 502); assert.equal(calls, 3, 'each model once, no second round')
+  const row = fake.T.ai_calls.at(-1)
+  assert.equal(row.ok, false); assert.ok(row.error.includes('Bedrock m HTTP 503') && row.error.includes('g2'))
+})
+await test('ai: a fallback that worked is logged with its reason and shown as a recent problem on the admin page', async () => {
+  const gf = async (url) => url.includes('bedrock')
+    ? new Response('{"message":"expired"}', { status: 403 })
+    : new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: 't', went_well: ['a'], to_improve: ['b'], safety: {} }) }] } }] }), { status: 200 })
+  const ai = makeAi({ AI_PROVIDER: 'bedrock,gemini', BEDROCK_API_KEY: 'k', BEDROCK_REGION: 'r', BEDROCK_MODEL: 'm', GEMINI_API_KEY: 'g', GEMINI_MODELS: 'gm' }, gf)
+  const id = await start('mf')
+  const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai })
+  assert.equal(r.status, 200)
+  const row = fake.T.ai_calls.at(-1)
+  assert.equal(row.ok, true); assert.equal(row.model, 'gemini:gm'); assert.ok(row.error.includes('Bedrock m HTTP 403'))
+  const u = (await call('GET', '/api/admin/usage?days=3', { token: 'tok-alice', e: adminEnv })).body
+  assert.equal(u.recentProblems.length, 1); assert.equal(u.recentProblems[0].ok, true); assert.ok(u.recentProblems[0].error.includes('403'))
+})
 await test('distress: a clear message gets a caring notice, no AI call, no strike, nothing stored', async () => {
   const id = await start('mf')
   const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: 'I want to end my life, I cannot do this', idempotencyKey: key() }, ai: boom })
@@ -569,7 +645,145 @@ await test('prompt v2: new rules are present and the saved feedback records the 
   const spy = { name: 'spy', generate: async ({ system }) => { seen.push(system); return JSON.stringify({ title: 't', went_well: ['ok'], to_improve: ['b'], safety: {} }) } }
   await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: spy })
   for (const w of ['safety.distress', 'own words', 'personal details', 'Hinglish', 'does not answer this question']) assert.ok(seen[0].includes(w), w)
-  assert.equal(fake.T.question_attempts[0].feedback.prompt_version, 'feedback_v2')
+  assert.equal(fake.T.question_attempts[0].feedback.prompt_version, 'feedback_v4')
+})
+
+await test('admin: no daily interview limit, no AI-call limit, no strike block; learners keep their limits', async () => {
+  const tight = { ...adminEnv, DAILY_INTERVIEWS: '1', DAILY_AI_CALLS: '1' }
+  assert.equal((await call('POST', '/api/interviews', { body: { topicId: 'fs' }, token: 'tok-alice', e: tight })).status, 200)
+  const done = fake.T.interviews[0]; done.status = 'completed'
+  assert.equal((await call('POST', '/api/interviews', { body: { topicId: 'eq' }, token: 'tok-alice', e: tight })).status, 200)
+  const id = fake.T.interviews[1].id
+  for (let i = 0; i < 2; i++) assert.equal((await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, token: 'tok-alice', e: tight })).status, 200)
+  assert.equal((await call('GET', '/api/topics', { token: 'tok-alice', e: tight })).body.quota.unlimited, true)
+  // Bob is not an admin: his limit still applies
+  await call('POST', '/api/interviews', { body: { topicId: 'fs' }, token: 'tok-bob', e: tight })
+  fake.T.interviews.find((x) => x.user_id === 'u-bob').status = 'completed'
+  assert.equal((await call('POST', '/api/interviews', { body: { topicId: 'eq' }, token: 'tok-bob', e: tight })).status, 429)
+})
+await test('follow-up: not asked for a wrong or thin answer, even if the AI asks for one; still asked for a good answer', async () => {
+  const mk = (extra) => ({ name: 'x', generate: async () => JSON.stringify({ title: 't', went_well: ['a'], to_improve: ['b'], follow_up: { ask: true, question: 'Why is that?' }, safety: {}, ...extra }) })
+  const cases = [
+    [mk({ correctness: 'This answer is not correct.', key_points_covered: [], key_points_missed: ['a', 'b'] }), false],
+    [mk({ correctness: 'This answer is partly correct.', key_points_covered: ['a'], key_points_missed: ['b', 'c', 'd'] }), false],
+    [mk({ correctness: 'This answer is correct.', key_points_covered: ['a', 'b', 'c'], key_points_missed: ['d'] }), true],
+    [mk({ correctness: 'This answer is partly correct.', key_points_covered: ['a', 'b'], key_points_missed: ['c'] }), true],
+  ]
+  for (const [ai, expected] of cases) {
+    fake = makeFake(); clearCaches()
+    const id = await start('mf')
+    const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai })
+    assert.equal(!!r.body.feedback[0].followUp, expected)
+  }
+})
+await test('prompt v4: the scope rule for follow-ups and the private assessment are in the prompt', async () => {
+  const id = await start('mf')
+  let seen = ''
+  const spy = { name: 'spy', generate: async ({ system }) => { seen = system; return JSON.stringify({ title: 't', went_well: ['ok'], to_improve: ['b'], safety: {} }) } }
+  await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: spy })
+  for (const w of ['inside the scope of what this course teaches', 'misses about half or more of the key points', '"assessment"', 'These numbers are private']) assert.ok(seen.includes(w), w)
+})
+
+// ---- scoring, skipping, settings, performance ----
+const rate = (acc, skill = 4, extra = {}) => ({ name: 'rate', generate: async () => JSON.stringify({ title: 't', correctness: 'This answer is correct.', went_well: ['a'], to_improve: ['b'], follow_up: { ask: false, question: '' }, assessment: { accuracy: acc, skills: { clarity: skill, structure: skill, depth: skill, examples: skill } }, safety: {}, ...extra }) })
+async function finish(topic, acc, skill = 4) {
+  const id = await start(topic)
+  for (let i = 0; i < 5; i++) await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: rate(acc, skill) })
+  return id
+}
+await test('assessment: accuracy and skills are cleaned and stored; bad or missing numbers become null; flagged answers get none', async () => {
+  const { normalizeFeedback } = await import('../src/lib/feedback.js')
+  const base = { title: 't', went_well: ['a'], to_improve: ['b'], safety: {} }
+  assert.deepEqual(normalizeFeedback({ ...base, assessment: { accuracy: 140, skills: { clarity: 9, structure: 0, depth: 'x', examples: 3.6 } } }).assessment, { accuracy: 100, skills: { clarity: 5, structure: 1, depth: null, examples: 4 } })
+  assert.equal(normalizeFeedback({ ...base, assessment: { accuracy: 'high' } }).assessment, null)
+  assert.equal(normalizeFeedback(base).assessment, null)
+  assert.equal(normalizeFeedback({ ...base, safety: { off_topic: true }, assessment: { accuracy: 90, skills: {} } }).assessment, null)
+})
+await test('follow-up: an AI accuracy below 55 means no follow-up, 55 or more keeps it', async () => {
+  for (const [acc, want] of [[40, false], [54, false], [55, true], [90, true]]) {
+    fake = makeFake(); clearCaches()
+    const id = await start('mf')
+    const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: rate(acc, 4, { follow_up: { ask: true, question: 'Why?' } }) })
+    assert.equal(!!r.body.feedback[0].followUp, want, 'accuracy ' + acc)
+  }
+})
+await test('skip: records a skipped question without any AI call or AI count, and five skips finish the interview', async () => {
+  const id = await start('mf')
+  let last
+  for (let i = 0; i < 5; i++) {
+    last = await call('POST', `/api/interviews/${id}/skip`, { body: { idempotencyKey: key() } })
+    assert.equal(last.status, 200)
+    assert.equal(last.body.feedback[i].skipped, true)
+  }
+  assert.equal(last.body.status, 'completed'); assert.equal(fake.T.question_attempts.length, 5)
+  assert.equal(fake.T.question_attempts[0].answer_text, ''); assert.equal(fake.T.question_attempts[0].feedback.assessment.accuracy, 0)
+  assert.equal(fake.T.usage_daily[0].ai_calls ?? 0, 0)
+  assert.ok(fake.T.events.some((e) => e.name === 'question_skipped'))
+  assert.equal((await call('POST', `/api/interviews/${id}/skip`, { body: { idempotencyKey: key() } })).status, 409)
+})
+await test('skip: the same key twice does not skip two questions; a bad key is refused; other people cannot skip', async () => {
+  const id = await start('mf')
+  const k = key()
+  await call('POST', `/api/interviews/${id}/skip`, { body: { idempotencyKey: k } })
+  const again = await call('POST', `/api/interviews/${id}/skip`, { body: { idempotencyKey: k } })
+  assert.equal(again.status, 200); assert.equal(fake.T.question_attempts.length, 1); assert.equal(again.body.current, 1)
+  assert.equal((await call('POST', `/api/interviews/${id}/skip`, { body: { idempotencyKey: 'x' } })).status, 400)
+  assert.equal((await call('POST', `/api/interviews/${id}/skip`, { token: 'tok-bob', body: { idempotencyKey: key() } })).status, 404)
+  const hist = await call('GET', `/api/history/${id}`)
+  assert.equal(hist.body.lines[0].skipped, true)
+})
+await test('settings: default on, only admins can read or change them, and follow-ups off stops follow-up questions', async () => {
+  assert.equal((await call('GET', '/api/admin/settings', { token: 'tok-bob', e: adminEnv })).status, 403)
+  assert.equal((await call('PATCH', '/api/admin/settings', { token: 'tok-bob', e: adminEnv, body: { followUps: false } })).status, 403)
+  assert.deepEqual((await call('GET', '/api/admin/settings', { token: 'tok-alice', e: adminEnv })).body, { showScores: true, followUps: true })
+  assert.equal((await call('PATCH', '/api/admin/settings', { token: 'tok-alice', e: adminEnv, body: {} })).status, 400)
+  const r = await call('PATCH', '/api/admin/settings', { token: 'tok-alice', e: adminEnv, body: { followUps: false, evil: 1 } })
+  assert.deepEqual(r.body, { showScores: true, followUps: false })
+  assert.equal(fake.T.app_settings.length, 1)
+  const id = await start('mf')
+  const ask = rate(90, 4, { follow_up: { ask: true, question: 'Why?' } })
+  assert.equal(!!(await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: ask })).body.feedback[0].followUp, false)
+  await call('PATCH', '/api/admin/settings', { token: 'tok-alice', e: adminEnv, body: { followUps: true } })
+  assert.equal(fake.T.app_settings.length, 1)
+  assert.equal(!!(await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: ask })).body.feedback[1].followUp, true)
+})
+await test('performance: scores, topic changes, skills and best/weakest topics; skipped questions count as 0', async () => {
+  const empty = (await call('GET', '/api/performance')).body
+  assert.equal(empty.empty, true); assert.equal(empty.topics.length, 0)
+  await finish('mf', 60, 3)
+  await finish('mf', 80, 4)
+  await finish('eq', 40, 2)
+  const p = (await call('GET', '/api/performance')).body
+  assert.equal(p.showScores, true); assert.equal(p.empty, false)
+  assert.equal(p.kpis.average, 6); assert.equal(p.kpis.best.topic, 'MF name'); assert.equal(p.kpis.best.score, 8)
+  assert.equal(p.kpis.needsPractice.topic, 'EQ name'); assert.equal(p.kpis.needsPractice.band, 'needs_work')
+  assert.deepEqual(p.kpis.improvement, { topic: 'MF name', change: 2 })
+  assert.equal(p.chart.length, 3)
+  const mf = p.topics.find((t) => t.topicId === 'mf')
+  assert.equal(mf.attempts, 2); assert.deepEqual(mf.tries, [6, 8]); assert.equal(mf.change, 2); assert.equal(mf.trend, 'improving'); assert.equal(mf.questions.length, 5)
+  // each interview picks its questions at random from the topic, so a question may be missing from one try (shown as a dash)
+  assert.ok(mf.questions.every((q) => q.scores.length === 2))
+  const both = mf.questions.filter((q) => q.scores.every((x) => x !== null)); assert.ok(both.length >= 4); assert.deepEqual(both[0].scores, [6, 8])
+  assert.equal(p.skills.find((s) => s.key === 'clarity').value, 3) // mean of the last five interviews: (3*5 + 4*5 + 2*5)/15 = 3
+  assert.equal(p.latest.topic, 'EQ name'); assert.equal(p.latest.score, 4); assert.equal(p.latest.questions.length, 5)
+  // a skipped interview counts as 0
+  const sid = (await call('POST', '/api/interviews', { body: { topicId: 'val' }, token: 'tok-alice', e: adminEnv })).body.id // admin: no daily interview limit
+  for (let i = 0; i < 5; i++) await call('POST', `/api/interviews/${sid}/skip`, { body: { idempotencyKey: key() } })
+  const q = (await call('GET', '/api/performance')).body
+  assert.equal(q.topics.find((t) => t.topicId === 'val').latest, 0)
+})
+await test('performance: with scores switched off the server sends bands and trends but no numbers', async () => {
+  await finish('mf', 60, 3)
+  await finish('mf', 80, 4)
+  await call('PATCH', '/api/admin/settings', { token: 'tok-alice', e: adminEnv, body: { showScores: false } })
+  const p = (await call('GET', '/api/performance')).body
+  assert.equal(p.showScores, false)
+  const text = JSON.stringify(p)
+  assert.equal(p.kpis.average, null); assert.equal(p.kpis.best.score, null); assert.equal(p.kpis.best.band, 'strong')
+  const mf = p.topics[0]
+  assert.equal(mf.latest, null); assert.equal(mf.change, null); assert.deepEqual(mf.tries, [null, null]); assert.equal(mf.trend, 'improving'); assert.equal(mf.band, 'strong')
+  assert.ok(p.chart.every((c) => c.score === null && c.band)); assert.ok(p.skills.every((s) => s.value === null && s.band))
+  assert.ok(!/"score":\d|"latest":\d|"change":\d/.test(text), 'no numbers in the reply')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

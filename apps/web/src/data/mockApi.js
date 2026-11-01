@@ -80,7 +80,7 @@ export async function listTopics() {
       const u = db.interviews.find((i) => i.status === 'in_progress')
       return u ? { id: u.id, topicId: u.topicId, topic: topicName(u.topicId), step: (db.running[u.id]?.current ?? u.answered) + 1, total: u.total } : null
     })(),
-    quota: { left: db.interviewsLeftToday, total: 3 },
+    quota: { left: db.interviewsLeftToday, total: 3 }, // admins see { unlimited: true } from the real API
   }
 }
 
@@ -176,6 +176,9 @@ export async function getAdminUsage(days = 7) {
     days,
     today: t,
     series,
+    recentProblems: [
+      { at: new Date().toISOString(), ok: true, purpose: 'answer', model: 'gemini:gemini-3.5-flash-lite', error: 'Bedrock m HTTP 429' },
+    ],
     byModel: [
       { model: 'gemini:gemini-3.5-flash-lite', calls: 210, failed: 0, learners: 14, inputTokens: 273000, outputTokens: 88200, avgSeconds: 5.8 },
       { model: 'gemini:gemini-3.1-flash-lite', calls: 24, failed: 0, learners: 6, inputTokens: 31200, outputTokens: 10080, avgSeconds: 4.1 },
@@ -267,4 +270,60 @@ export async function updatePreferences(changes) {
 export async function deleteAccount() {
   await wait(500)
   return { ok: true }
+}
+
+// ---- demo: performance, skipping and admin settings ----
+const mockSettings = { showScores: true, followUps: true }
+export async function getAdminSettings() {
+  await wait()
+  return { ...mockSettings }
+}
+export async function updateAdminSettings(patch) {
+  await wait()
+  Object.assign(mockSettings, patch)
+  return { ...mockSettings }
+}
+export async function skipQuestion(id, idempotencyKey) {
+  await wait(300)
+  const run = db.running[id]
+  if (!run) throw fail('NOT_FOUND', 'We could not find this interview.')
+  if (!seenKeys.has(idempotencyKey)) {
+    seenKeys.add(idempotencyKey)
+    const n = run.current
+    run.feedback[n] = { skipped: true, title: 'You skipped this question', correctness: 'You skipped this question.', wentWell: [], stronger: [], followUp: null, expertAnswer: 'A strong answer defines the idea, explains why it matters and gives a short example (demo).' }
+    run.current = Math.min(n + 1, run.questions.length)
+    const item = db.interviews.find((i) => i.id === id)
+    item.answered = run.current
+    if (run.current >= run.questions.length) item.status = 'completed'
+  }
+  return getInterview(id)
+}
+export async function getPerformance() {
+  await wait()
+  const show = mockSettings.showScores
+  const num = (x) => (show ? x : null)
+  const band = (s) => (s >= 7 ? 'strong' : s >= 4.5 ? 'getting_there' : 'needs_work')
+  const topics = [
+    { topicId: 'mf', topic: 'Mutual Funds', date: demoDay(1), tries: [5.8, 6.6, 8.0], qs: [['What is NAV, and how is it worked out?', [6, 7, 9]], ['What is a mutual fund, in your own words?', [6, 7, 8]]] },
+    { topicId: 'fs', topic: 'Introduction to Financial Statements', date: demoDay(3), tries: [6.0, 6.4], qs: [['What does the accounting equation say?', [6, 7]]] },
+    { topicId: 'tax', topic: 'Taxes', date: demoDay(5), tries: [3.6], qs: [['What is the cess, and what is it charged on?', [3.6]]] },
+  ].map((t) => {
+    const latest = t.tries.at(-1)
+    const change = t.tries.length > 1 ? Math.round((latest - t.tries.at(-2)) * 10) / 10 : null
+    return { topicId: t.topicId, topic: t.topic, date: t.date, attempts: t.tries.length, latest: num(latest), change: num(change), tries: t.tries.map(num), band: band(latest), trend: change === null ? 'first' : change >= 0.5 ? 'improving' : change <= -0.5 ? 'slipping' : 'same', questions: t.qs.map(([q, s]) => ({ q, scores: s.map(num), band: band(s.at(-1)), skipped: false })) }
+  })
+  return {
+    showScores: show,
+    empty: false,
+    kpis: {
+      average: num(6.0),
+      best: { topic: 'Mutual Funds', score: num(8.0), band: 'strong' },
+      needsPractice: { topic: 'Taxes', score: num(3.6), band: 'needs_work' },
+      improvement: { topic: 'Mutual Funds', change: num(1.4) },
+    },
+    chart: [5.8, 6.0, 3.6, 6.6, 6.4, 8.0].map((s, i) => ({ id: 'c' + i, topic: ['Mutual Funds', 'Financial Statements', 'Taxes', 'Mutual Funds', 'Financial Statements', 'Mutual Funds'][i], date: demoDay(9 - i), score: num(s), band: band(s) })),
+    skills: [['clarity', 'Clarity', 4.2], ['structure', 'Structure', 3.6], ['depth', 'Depth of knowledge', 3.1], ['examples', 'Use of examples', 2.4]].map(([key, label, v]) => ({ key, label, value: num(v), band: v >= 4 ? 'strong' : v >= 3 ? 'getting_there' : 'needs_work' })),
+    topics,
+    latest: { id: 'h1', topic: 'Mutual Funds', date: demoDay(1), score: num(8.0), band: 'strong', questions: [['What is NAV, and how is it worked out?', 9], ['What is a mutual fund, in your own words?', 8], ['If you hold fifty units and the NAV is twelve rupees, what is your holding worth?', 7]].map(([q, s]) => ({ q, score: num(s), band: band(s), skipped: false })) },
+  }
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Card, ErrorBox, Loading, PageHeader, Segmented, formatDate, useLoad } from '../components/ui.jsx'
-import { getAdminFunnel, getAdminUsage } from '../data/api.js'
+import { getAdminFunnel, getAdminSettings, getAdminUsage, updateAdminSettings } from '../data/api.js'
 
 // Internal page for the product owner. The server checks the admin email, so a learner who
 // opens this address only sees an error message.
@@ -23,16 +23,19 @@ export default function Admin() {
           options={[
             { value: 'usage', label: 'AI usage' },
             { value: 'funnel', label: 'Learner funnel' },
+            { value: 'settings', label: 'Settings' },
           ]}
         />
-        <Segmented
-          label="Period"
-          value={days}
-          onChange={setDays}
-          options={(tab === 'usage' ? [7, 30] : [7, 30, 90]).map((d) => ({ value: d, label: `Last ${d} days` }))}
-        />
+        {tab !== 'settings' && (
+          <Segmented
+            label="Period"
+            value={days}
+            onChange={setDays}
+            options={(tab === 'usage' ? [7, 30] : [7, 30, 90]).map((d) => ({ value: d, label: `Last ${d} days` }))}
+          />
+        )}
       </div>
-      {tab === 'usage' ? <Usage days={days} /> : <Funnel days={days} />}
+      {tab === 'usage' ? <Usage days={days} /> : tab === 'funnel' ? <Funnel days={days} /> : <Settings />}
     </>
   )
 }
@@ -147,6 +150,16 @@ function Usage({ days }) {
       </div>
 
       <Card className="flex flex-col gap-3">
+        <h2 className="m-0 text-[19px] font-bold">Recent AI problems</h2>
+        <p className="m-0 text-xs text-muted">Calls that failed, or where another model had to step in. The note says why.</p>
+        {(u.recentProblems ?? []).length === 0 ? (
+          <p className="m-0 text-sm text-muted">No problems in this period.</p>
+        ) : (
+          <Table head={['When', 'Result', 'Answered by', 'What happened']} rows={u.recentProblems.map((x) => [new Date(x.at).toLocaleString(), x.ok ? 'Worked after fallback' : 'Failed', x.model || '-', x.error])} />
+        )}
+      </Card>
+
+      <Card className="flex flex-col gap-3">
         <h2 className="m-0 text-[19px] font-bold">Heaviest users</h2>
         <Table
           head={['Learner', 'Calls', 'Tokens in', 'Tokens out']}
@@ -154,6 +167,71 @@ function Usage({ days }) {
         />
       </Card>
     </>
+  )
+}
+
+function Switch({ label, hint, checked, onChange, busy }) {
+  return (
+    <div className="flex items-start justify-between gap-4 rounded-[14px] border border-line-soft bg-white px-4 py-3.5">
+      <div className="flex min-w-0 flex-col gap-1">
+        <span className="text-[15px] font-bold">{label}</span>
+        <span className="text-sm leading-[1.5] text-ink-2">{hint}</span>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        disabled={busy}
+        onClick={() => onChange(!checked)}
+        className={`relative mt-0.5 h-8 w-14 flex-none rounded-full border-0 transition-colors disabled:opacity-60 ${checked ? 'bg-orange' : 'bg-line-input'}`}
+      >
+        <span className={`absolute top-1 size-6 rounded-full bg-white shadow transition-all ${checked ? 'left-[28px]' : 'left-1'}`} />
+        <span className="sr-only">{checked ? 'On' : 'Off'}</span>
+      </button>
+    </div>
+  )
+}
+
+function Settings() {
+  const { data, error, loading, reload } = useLoad(() => getAdminSettings(), [])
+  const [busy, setBusy] = useState(false)
+  const [saveError, setSaveError] = useState(null)
+  const [value, setValue] = useState(null)
+  const s = value ?? data
+  async function change(patch) {
+    setBusy(true)
+    setSaveError(null)
+    try {
+      setValue(await updateAdminSettings(patch))
+    } catch (e) {
+      setSaveError(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (loading) return <Loading />
+  if (error) return <ErrorBox error={error} onRetry={reload} />
+  return (
+    <Card className="flex max-w-[760px] flex-col gap-4">
+      <h2 className="m-0 text-[19px] font-bold">Settings for all learners</h2>
+      <Switch
+        label="Show scores on the Performance page"
+        hint="On: learners see scores out of 10, the average and the change since their last try. Off: they see only levels (Strong, Getting there, Needs work) and trends (Improving, About the same, Slipping), with no numbers."
+        checked={s.showScores}
+        busy={busy}
+        onChange={(v) => change({ showScores: v })}
+      />
+      <Switch
+        label="Ask follow-up questions"
+        hint="On: after a good answer, Riya may ask one follow-up question. Off: no follow-up questions are asked at all. Weak or wrong answers never get a follow-up either way."
+        checked={s.followUps}
+        busy={busy}
+        onChange={(v) => change({ followUps: v })}
+      />
+      <ErrorBox error={saveError} />
+      <p className="m-0 text-xs leading-[1.5] text-ink-3">A change takes effect straight away. In rare cases another running copy of the server can take up to 30 seconds to notice it. Both settings are on by default.</p>
+    </Card>
   )
 }
 

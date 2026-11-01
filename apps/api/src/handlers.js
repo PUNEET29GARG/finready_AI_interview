@@ -76,6 +76,7 @@ async function loadInterview(ctx, id) {
 }
 
 const clientFeedback = (a, q) => ({
+  skipped: a.feedback.skipped === true,
   title: a.feedback.title,
   summary: a.feedback.summary_line,
   correctness: a.feedback.correctness ?? '',
@@ -170,7 +171,8 @@ async function logAiNow(ctx, { interviewId, purpose, ok, ms, fb, err }) {
         input_tokens: u.input ?? 0,
         output_tokens: u.output ?? 0,
         tries: fb?.tries ?? err?.tries ?? 1,
-        error: err ? String(err.message ?? err).slice(0, 300) : null,
+        // A failed call keeps its error. A call that worked after a fallback keeps what went wrong on the way.
+        error: err ? [String(err.message ?? err), ...(err.failures ?? [])].join(' | ').slice(0, 500) : fb?.ai_failures?.length ? fb.ai_failures.join(' | ').slice(0, 500) : null,
       },
     ])
   } catch (e) {
@@ -198,6 +200,7 @@ const DISTRESS_MSG =
   'It sounds like things feel heavy right now, and that matters more than any interview. Please take a break and talk to someone you trust. Practice will be here whenever you are ready.'
 
 const dailyInterviews = (ctx) => num(ctx.env.DAILY_INTERVIEWS, 3)
+const followUpMin = (ctx) => num(ctx.env.FOLLOWUP_MIN_PERCENT, 55)
 const dailyAiCalls = (ctx) => num(ctx.env.DAILY_AI_CALLS, 60)
 
 function shuffle(a) {
@@ -278,7 +281,7 @@ router.add('GET', '/api/topics', async (ctx) => {
     unfinished: inProgress
       ? { id: inProgress.id, topicId: inProgress.topic_id, topic: names[inProgress.topic_id] ?? 'Interview', step: inProgress.current_index + 1, total: inProgress.total }
       : null,
-    quota: { left: Math.max(0, dailyInterviews(ctx) - usage.interviews_started), total: dailyInterviews(ctx) },
+    quota: isAdmin(ctx) ? { left: 999, total: 999, unlimited: true } : { left: Math.max(0, dailyInterviews(ctx) - usage.interviews_started), total: dailyInterviews(ctx) },
   }
 })
 
@@ -298,7 +301,7 @@ router.add('POST', '/api/interviews', async (ctx, _p, body) => {
   if (!topic) throw new ApiError(400, 'BAD_REQUEST', 'Pick a topic to start.')
   if (existing) return { id: existing.id }
 
-  if (usage.interviews_started >= dailyInterviews(ctx)) {
+  if (!isAdmin(ctx) && usage.interviews_started >= dailyInterviews(ctx)) {
     await track(ctx, 'limit_hit', { kind: 'interviews' })
     throw new ApiError(429, 'LIMIT', `You have used all ${dailyInterviews(ctx)} interviews for today. Come back tomorrow.`)
   }
@@ -341,13 +344,14 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
 
   // Everything we need to know first is read together in one go: the interview, the duplicate-key
   // check, today's usage, and the answers so far (so the reply can be built without another read).
-  const [interview, [dup], usage, attempts, followups] = await Promise.all([
+  const [interview, [dup], usage, attempts, followups, settings] = await Promise.all([
     loadInterview(ctx, id),
     // Same key twice (double click, retry) must not record or charge twice.
     db.select('question_attempts', { select: 'id,interview_id', filters: { user_id: eq(user.id), idempotency_key: eq(key) }, limit: 1 }),
     usageToday(ctx),
     attemptsOf(ctx, id),
     followupsOf(ctx, id),
+    getSettings(ctx),
   ])
   const pre = { attempts, followups }
   if (dup) {
@@ -357,10 +361,10 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
 
   if (interview.status === 'completed') throw new ApiError(409, 'CONFLICT', 'This interview is already finished.')
 
-  if (usage.strikes >= MAX_STRIKES_PER_DAY) {
+  if (!isAdmin(ctx) && usage.strikes >= MAX_STRIKES_PER_DAY) {
     throw new ApiError(403, 'SAFETY_BLOCK', 'Practice is paused for today because of repeated off-topic or unsafe messages. Please come back tomorrow.')
   }
-  if (usage.ai_calls >= dailyAiCalls(ctx)) {
+  if (!isAdmin(ctx) && usage.ai_calls >= dailyAiCalls(ctx)) {
     await track(ctx, 'limit_hit', { kind: 'ai' })
     throw new ApiError(429, 'LIMIT', 'You have reached today\'s practice limit. Come back tomorrow.')
   }
@@ -404,6 +408,7 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
       expertAnswer: question.expert_answer ?? null,
       commonMistakes: question.common_mistakes ?? [],
       answer,
+      followUpMinPercent: followUpMin(ctx),
     })
   } catch (e) {
     console.error(e.message)
@@ -413,6 +418,7 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
   }
   await bumpAi(ctx)
   await logAi(ctx, { interviewId: interview.id, purpose: 'answer', ok: true, ms: Date.now() - t0, fb })
+  if (!settings.followUps) fb.follow_up = { ask: false, question: '' } // an admin has switched follow-up questions off
 
   if (fb.safety.distress) {
     return notice(DISTRESS_MSG, false, 'distress')
@@ -473,10 +479,10 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
 
   if (already) return interviewView(ctx, interview, pre) // answered before (for example on another device)
 
-  if (usage.strikes >= MAX_STRIKES_PER_DAY) {
+  if (!isAdmin(ctx) && usage.strikes >= MAX_STRIKES_PER_DAY) {
     throw new ApiError(403, 'SAFETY_BLOCK', 'Practice is paused for today because of repeated off-topic or unsafe messages. Please come back tomorrow.')
   }
-  if (usage.ai_calls >= dailyAiCalls(ctx)) {
+  if (!isAdmin(ctx) && usage.ai_calls >= dailyAiCalls(ctx)) {
     await track(ctx, 'limit_hit', { kind: 'ai' })
     throw new ApiError(429, 'LIMIT', 'You have reached today\'s practice limit. Come back tomorrow.')
   }
@@ -528,6 +534,196 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
   return interviewView(ctx, interview, { attempts, followups: [...followups, savedFollowUp] })
 })
 
+
+// ---------- settings (set by an admin) ----------
+const SETTING_DEFAULTS = { showScores: true, followUps: true }
+const pickSettings = (v) => ({
+  ...(typeof v?.showScores === 'boolean' ? { showScores: v.showScores } : {}),
+  ...(typeof v?.followUps === 'boolean' ? { followUps: v.followUps } : {}),
+})
+async function getSettings(ctx) {
+  const hit = getCached('settings')
+  if (hit) return hit
+  let value = {}
+  try {
+    const [row] = await ctx.db.select('app_settings', { filters: { key: eq('app') }, limit: 1 })
+    value = row?.value ?? {}
+  } catch (e) {
+    console.error('settings read failed (using defaults):', e.message)
+  }
+  const out = { ...SETTING_DEFAULTS, ...pickSettings(value) }
+  setCached('settings', out, 30_000) // another running copy of the Worker may take up to 30 seconds to notice a change
+  return out
+}
+
+// ---------- skipping a question ----------
+// The learner does not know the answer, or does not want to answer. No AI call and nothing counted against the daily AI limit.
+// A skipped question counts as 0 accuracy on the performance page, and the learner is shown the expert answer.
+router.add('POST', '/api/interviews/:id/skip', async (ctx, { id }, body) => {
+  const { db, user } = ctx
+  const key = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : ''
+  if (key.length < 8 || key.length > 100) throw new ApiError(400, 'BAD_REQUEST', 'Something went wrong. Reload and try again.')
+  const [interview, [dup], attempts, followups] = await Promise.all([
+    loadInterview(ctx, id),
+    db.select('question_attempts', { select: 'id,interview_id', filters: { user_id: eq(user.id), idempotency_key: eq(key) }, limit: 1 }),
+    attemptsOf(ctx, id),
+    followupsOf(ctx, id),
+  ])
+  const pre = { attempts, followups }
+  if (dup) {
+    if (dup.interview_id !== interview.id) throw new ApiError(409, 'CONFLICT', 'That belongs to a different interview.')
+    return interviewView(ctx, interview, pre)
+  }
+  if (interview.status === 'completed') throw new ApiError(409, 'CONFLICT', 'This interview is already finished.')
+  const idx = interview.current_index
+  const question = interview.questions[idx]
+  if (!question) throw new ApiError(409, 'CONFLICT', 'This interview is already finished.')
+  if (attempts.some((a) => a.idx === idx)) return interviewView(ctx, interview, pre)
+
+  const fb = {
+    skipped: true,
+    title: 'You skipped this question',
+    correctness: 'You skipped this question.',
+    summary_line: 'Skipped. Read the strong answer below and try it again later.',
+    went_well: [],
+    to_improve: [],
+    model_explanation: '',
+    communication_note: '',
+    key_points_covered: [],
+    key_points_missed: [],
+    follow_up: { ask: false, question: '' },
+    topic_tag: '',
+    safety: { off_topic: false, abuse: false, injection_attempt: false, advice_request: false, distress: false },
+    scores: null,
+    assessment: { accuracy: 0, skills: { clarity: null, structure: null, depth: null, examples: null } },
+    prompt_version: 'skipped',
+    model: 'none',
+    usage: { input: 0, output: 0 },
+    tries: 0,
+  }
+  const [savedAttempt] = await db.insert('question_attempts', [
+    { interview_id: interview.id, user_id: user.id, idx, question_text: question.text, answer_text: '', feedback: fb, idempotency_key: key },
+  ])
+  const next = idx + 1
+  const done = next >= interview.total
+  const updated = await db.update('interviews', { id: eq(interview.id), user_id: eq(user.id), current_index: eq(idx) }, {
+    current_index: next,
+    status: done ? 'completed' : 'in_progress',
+    completed_at: done ? ctx.now.toISOString() : null,
+  })
+  if (!updated?.length) throw new ApiError(409, 'CONFLICT', 'This interview was changed on another device. Reload to see the latest version.')
+  await track(ctx, 'question_skipped', { topic: interview.topic_id, idx })
+  if (done) await track(ctx, 'interview_completed', { topic: interview.topic_id })
+  return interviewView(ctx, updated[0], { attempts: [...attempts, savedAttempt], followups })
+})
+
+// ---------- performance ----------
+// Built from the private "assessment" saved with each answer. When an admin switches scores off, this
+// endpoint sends no numbers at all (only bands such as "Strong"), so they cannot be read from the browser.
+const r1 = (x) => Math.round(x * 10) / 10
+const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null)
+const bandOf = (score10) => (score10 >= 7 ? 'strong' : score10 >= 4.5 ? 'getting_there' : 'needs_work')
+const skillBand = (v5) => (v5 >= 4 ? 'strong' : v5 >= 3 ? 'getting_there' : 'needs_work')
+const trendOf = (d) => (d === null ? 'first' : d >= 0.5 ? 'improving' : d <= -0.5 ? 'slipping' : 'same')
+const SKILL_LABELS = { clarity: 'Clarity', structure: 'Structure', depth: 'Depth of knowledge', examples: 'Use of examples' }
+const scoreOf = (a) => (a.feedback?.assessment ? a.feedback.assessment.accuracy / 10 : null)
+
+router.add('GET', '/api/performance', async (ctx) => {
+  const uid = ctx.user.id
+  const [settings, interviews, attempts, topics] = await Promise.all([
+    getSettings(ctx),
+    ctx.db.select('interviews', { select: 'id,topic_id,created_at,completed_at', filters: { user_id: eq(uid), status: eq('completed') }, order: 'created_at.asc', limit: 200 }),
+    ctx.db.select('question_attempts', { select: 'interview_id,idx,question_text,feedback', filters: { user_id: eq(uid) }, order: 'idx.asc', limit: 3000 }),
+    topicRows(ctx.db),
+  ])
+  const show = settings.showScores
+  const num = (x) => (show ? x : null)
+  const names = nameMap(topics)
+  const byInterview = {}
+  for (const a of attempts) (byInterview[a.interview_id] ??= []).push(a)
+
+  const rows = interviews
+    .map((i) => {
+      const list = byInterview[i.id] ?? []
+      const scored = list.map(scoreOf).filter((x) => x !== null)
+      return { id: i.id, topicId: i.topic_id, date: (i.completed_at || i.created_at).slice(0, 10), score: scored.length ? r1(mean(scored)) : null, attempts: list }
+    })
+    .filter((r) => r.score !== null)
+
+  const byTopic = {}
+  for (const r of rows) (byTopic[r.topicId] ??= []).push(r)
+  const topicList = Object.entries(byTopic).map(([topicId, list]) => {
+    const tries = list.slice(-3)
+    const latest = tries.at(-1)
+    const prev = tries.length > 1 ? tries.at(-2) : null
+    const change = prev ? r1(latest.score - prev.score) : null
+    const questions = latest.attempts.map((a) => ({
+      q: a.question_text,
+      scores: tries.map((t) => {
+        const m = t.attempts.find((x) => x.question_text === a.question_text)
+        const s = m ? scoreOf(m) : null
+        return s === null ? null : num(r1(s))
+      }),
+      band: scoreOf(a) === null ? null : bandOf(scoreOf(a)),
+      skipped: a.feedback?.skipped === true,
+    }))
+    return {
+      topicId,
+      topic: names[topicId] ?? 'Topic',
+      date: latest.date,
+      attempts: tries.length,
+      latest: num(latest.score),
+      change: num(change),
+      tries: tries.map((t) => num(t.score)),
+      band: bandOf(latest.score),
+      trend: trendOf(change),
+      questions,
+    }
+  })
+
+  const withScore = (t) => ({ t, v: byTopic[t.topicId].at(-1).score })
+  const ranked = topicList.map(withScore).sort((a, b) => b.v - a.v)
+  const best = ranked[0]
+  const worst = ranked.length > 1 ? ranked.at(-1) : ranked[0]
+  const improved = topicList
+    .map((t) => ({ t, d: byTopic[t.topicId].length > 1 ? byTopic[t.topicId].at(-1).score - byTopic[t.topicId].at(-2).score : 0 }))
+    .filter((x) => x.d >= 0.5)
+    .sort((a, b) => b.d - a.d)[0]
+
+  // Skills: how the answers were given, averaged over the last five completed interviews.
+  const recent = rows.slice(-5).flatMap((r) => r.attempts)
+  const skills = Object.keys(SKILL_LABELS).map((k) => {
+    const vals = recent.map((a) => a.feedback?.assessment?.skills?.[k]).filter((v) => Number.isFinite(v))
+    const v = vals.length ? r1(mean(vals)) : null
+    return { key: k, label: SKILL_LABELS[k], value: v === null ? null : num(v), band: v === null ? null : skillBand(v) }
+  })
+
+  const lastRow = rows.at(-1)
+  return {
+    showScores: show,
+    empty: rows.length === 0,
+    kpis: {
+      average: topicList.length ? num(r1(mean(ranked.map((x) => x.v)))) : null,
+      best: best ? { topic: best.t.topic, score: num(r1(best.v)), band: bandOf(best.v) } : null,
+      needsPractice: worst && bandOf(worst.v) !== 'strong' ? { topic: worst.t.topic, score: num(r1(worst.v)), band: bandOf(worst.v) } : null,
+      improvement: improved ? { topic: improved.t.topic, change: num(r1(improved.d)) } : null,
+    },
+    chart: rows.slice(-8).map((r) => ({ id: r.id, topic: names[r.topicId] ?? 'Topic', date: r.date, score: num(r.score), band: bandOf(r.score) })),
+    skills,
+    topics: topicList.sort((a, b) => (a.date < b.date ? 1 : -1)),
+    latest: lastRow
+      ? {
+          id: lastRow.id,
+          topic: names[lastRow.topicId] ?? 'Topic',
+          date: lastRow.date,
+          score: num(lastRow.score),
+          band: bandOf(lastRow.score),
+          questions: lastRow.attempts.map((a) => ({ q: a.question_text, score: scoreOf(a) === null ? null : num(r1(scoreOf(a))), band: scoreOf(a) === null ? null : bandOf(scoreOf(a)), skipped: a.feedback?.skipped === true })),
+        }
+      : null,
+  }
+})
+
 // ---------- admin ----------
 // Admins are listed by email in the ADMIN_EMAILS setting (comma separated). The email comes from the
 // verified sign-in, never from the browser, and must be a confirmed address.
@@ -554,6 +750,24 @@ const bump1 = (m, k, f) => {
   m[k] ??= f()
   return m[k]
 }
+
+router.add('GET', '/api/admin/settings', async (ctx) => {
+  requireAdmin(ctx)
+  return getSettings(ctx)
+})
+
+router.add('PATCH', '/api/admin/settings', async (ctx, _p, body) => {
+  requireAdmin(ctx)
+  const patch = pickSettings(body ?? {})
+  if (!Object.keys(patch).length) throw new ApiError(400, 'BAD_REQUEST', 'Nothing to change.')
+  const next = { ...(await getSettings(ctx)), ...patch }
+  const [row] = await ctx.db.select('app_settings', { filters: { key: eq('app') }, limit: 1 })
+  if (row) await ctx.db.update('app_settings', { key: eq('app') }, { value: next, updated_at: ctx.now.toISOString() })
+  else await ctx.db.insert('app_settings', [{ key: 'app', value: next }])
+  setCached('settings', next, 30_000)
+  await track(ctx, 'admin_settings_changed', patch)
+  return next
+})
 
 router.add('GET', '/api/admin/usage', async (ctx) => {
   requireAdmin(ctx)
@@ -602,6 +816,12 @@ router.add('GET', '/api/admin/usage', async (ctx) => {
       perLearnerInterviews: dailyInterviews(ctx),
       providerDailyRequests: Number.isFinite(providerDaily) && providerDaily > 0 ? providerDaily : null,
     },
+    // The latest calls that had a problem: either they failed, or another model had to step in.
+    recentProblems: rows
+      .filter((r) => r.error)
+      .slice(-15)
+      .reverse()
+      .map((r) => ({ at: r.created_at, ok: r.ok, purpose: r.purpose, model: r.model || '', error: r.error })),
     truncated: rows.length >= 20000,
   }
 })

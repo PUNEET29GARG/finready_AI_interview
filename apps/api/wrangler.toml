@@ -8,13 +8,16 @@ crons = ["30 20 * * *"]
 
 [vars]
 # Browser addresses allowed to call this API (comma separated).
-ALLOWED_ORIGINS = "http://localhost:5173"
+ALLOWED_ORIGINS = "http://localhost:5173,https://finready-web.pages.dev"
 # "mock" = built-in fake reviewer (no AI key needed). "gemini" = real AI.
-AI_PROVIDER = "mock"
+AI_PROVIDER = "bedrock,gemini"
 # Models are tried in this order. If one is busy, the next one is used.
+BEDROCK_REGION = "ap-south-1"
+BEDROCK_MODEL = "global.amazon.nova-2-lite-v1:0"
 GEMINI_MODELS = "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash-lite"
-DAILY_INTERVIEWS = "3"
+DAILY_INTERVIEWS = "2"
 DAILY_AI_CALLS = "60"
+GEMINI_DAILY_REQUESTS = "1000"
 
 # Secrets are NOT written here. Locally they live in .dev.vars; online you
 # add them with `npx wrangler secret put NAME`.

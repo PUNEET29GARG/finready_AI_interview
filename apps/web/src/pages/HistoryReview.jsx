@@ -2,6 +2,7 @@ import { Link, useParams } from 'react-router-dom'
 import Icon from '../components/Icon.jsx'
 import { Card, Chip, ErrorBox, Loading, formatDate, useLoad } from '../components/ui.jsx'
 import { getHistoryItem } from '../data/api.js'
+import { primeSpeech } from '../lib/voice.js'
 
 // Full review of one interview: every question with its feedback.
 export default function HistoryReview() {
@@ -28,6 +29,17 @@ export default function HistoryReview() {
           <Chip tone={d.status === 'completed' ? 'blue' : 'orange'}>{d.status === 'completed' ? 'Completed' : 'In progress'}</Chip>
           <span className="rounded-md bg-line-soft px-2 py-[3px] text-[11px] font-bold text-ink-2">AI-generated feedback</span>
         </div>
+        {d.status !== 'completed' && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] bg-orange-tint px-4 py-3 text-sm text-orange-deep">
+            <span>
+              This interview is not finished. You have answered {d.answered} of {d.total} questions. Here is the feedback for the questions you answered.
+            </span>
+            <Link to={`/interview/${d.id}`} onClick={primeSpeech} className="font-bold">
+              Resume interview
+            </Link>
+          </div>
+        )}
+        {d.lines.length === 0 && <p className="m-0 text-sm text-ink-2">No questions have been answered yet.</p>}
         <ol className="m-0 flex list-none flex-col gap-3 p-0">
           {d.lines.map((l, i) => (
             <li key={l.q} className="flex flex-col gap-3 rounded-[14px] border border-line-soft bg-field px-4 py-3.5">
@@ -79,7 +91,7 @@ export default function HistoryReview() {
           ))}
         </ol>
         {d.status !== 'completed' && (
-          <Link to={`/interview/${d.id}`} className="inline-flex min-h-11 items-center justify-center self-start rounded-xl bg-ink px-4 py-3 text-sm font-bold text-white no-underline hover:no-underline">
+          <Link to={`/interview/${d.id}`} onClick={primeSpeech} className="inline-flex min-h-11 items-center justify-center self-start rounded-xl bg-ink px-4 py-3 text-sm font-bold text-white no-underline hover:no-underline">
             Resume interview
           </Link>
         )}

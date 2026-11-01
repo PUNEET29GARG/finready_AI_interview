@@ -3,9 +3,9 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import Icon from '../components/Icon.jsx'
 import Riya from '../components/Riya.jsx'
 import { Card, ErrorBox, Loading, Segmented, btnOutline, useLoad } from '../components/ui.jsx'
-import { getAccount, getInterview, submitAnswer, submitFollowUp } from '../data/api.js'
+import { getAccount, getInterview, skipQuestion as skipQuestionApi, submitAnswer, submitFollowUp } from '../data/api.js'
 import VoiceHelp from '../components/VoiceHelp.jsx'
-import { canListen, canSpeak, listen, micErrorMessage, speak, stopSpeaking } from '../lib/voice.js'
+import { canListen, canSpeak, ensureMicrophone, isMobile, listen, micErrorMessage, primeSpeech, speak, stopSpeaking } from '../lib/voice.js'
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()))
 const VOICE_READY = canListen // speech-to-text needs Chrome or Edge
@@ -28,6 +28,7 @@ export default function Interview() {
   const recRef = useRef(null)
   const baseRef = useRef('')
   const [micError, setMicError] = useState(null)
+  const [speakBlocked, setSpeakBlocked] = useState(false) // the phone did not let the question play by itself
   const [notice, setNotice] = useState(null)
   // After an answer is saved we keep that question on screen until the learner presses Next.
   const [pending, setPending] = useState(null) // { index, answer }
@@ -35,8 +36,17 @@ export default function Interview() {
   const [answer, setAnswer] = useState('')
   const [rec, setRec] = useState({ state: 'idle', seconds: 0 }) // idle | recording | stopped
   const [saving, setSaving] = useState(false)
+  const busyRef = useRef(false) // blocks a second tap before the screen has updated
+  const [waited, setWaited] = useState(0) // seconds the learner has been waiting for the review
   const [saveState, setSaveState] = useState('saved') // saved | failed
   const [error, setError] = useState(null)
+
+  // Count the seconds while an answer is being reviewed, so the learner can see it is working.
+  useEffect(() => {
+    if (!saving) { setWaited(0); return undefined }
+    const t = setInterval(() => setWaited((w) => w + 1), 1000)
+    return () => clearInterval(t)
+  }, [saving])
   const key = useRef(newKey()) // same key on a retry, so an answer is never counted twice
 
   // Start from the saved draft for this question.
@@ -80,8 +90,16 @@ export default function Interview() {
     if (!(questionText && readAloud && canSpeak)) return undefined
     let cancel = () => {}
     let spoken = false
+    setSpeakBlocked(false)
     const start = () => {
-      cancel = speak(questionText, { delay: 1200, onStart: () => (spoken = true) })
+      cancel = speak(questionText, {
+        delay: 1200,
+        onStart: () => {
+          spoken = true
+          setSpeakBlocked(false)
+        },
+        onBlocked: () => setSpeakBlocked(true),
+      })
     }
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') cancel()
@@ -116,13 +134,19 @@ export default function Interview() {
   const feedbackIndex = Object.keys(iv.feedback).map(Number).sort((a, b) => a - b).pop()
   const fb = feedbackIndex !== undefined ? iv.feedback[feedbackIndex] : null
 
-  function toggleRecord() {
+  async function toggleRecord() {
     setMicError(null)
     if (rec.state === 'recording') {
       recRef.current?.stop()
       return
     }
     stopSpeaking()
+    // Ask for the microphone first, so a phone shows its normal allow question (and not just a desktop-style message).
+    const problem = await ensureMicrophone()
+    if (problem) {
+      setMicError(micErrorMessage(problem))
+      return
+    }
     baseRef.current = answer ? answer.trimEnd() + ' ' : ''
     setRec({ state: 'recording', seconds: 0 })
     try {
@@ -159,7 +183,35 @@ export default function Interview() {
     setFollowSkipped(true)
   }
 
+  // The learner does not know the answer, or does not want to answer. Nothing is sent to the AI.
+  async function skipThis() {
+    if (busyRef.current) return
+    if (!window.confirm('Skip this question? It will show as skipped, and you will see the strong answer so you can learn it.')) return
+    busyRef.current = true
+    recRef.current?.hardStop()
+    stopSpeaking()
+    setSaving(true)
+    setError(null)
+    try {
+      const updated = await skipQuestionApi(iv.id, key.current)
+      key.current = newKey()
+      setSaveState('saved')
+      setNotice(null)
+      setIv(updated)
+      setPending({ index: iv.current, answer: '' })
+      setAnswer('')
+      setRec({ state: 'idle', seconds: 0 })
+    } catch (e) {
+      setSaveState('failed')
+      setError(e)
+    } finally {
+      busyRef.current = false
+      setSaving(false)
+    }
+  }
+
   function nextQuestion() {
+    primeSpeech()
     setPending(null)
     setFollowSkipped(false)
     setNotice(null)
@@ -167,6 +219,8 @@ export default function Interview() {
   }
 
   async function submit() {
+    if (busyRef.current) return // already sending: a second tap must not start a second review
+    busyRef.current = true
     recRef.current?.hardStop()
     stopSpeaking()
     setSaving(true)
@@ -188,6 +242,7 @@ export default function Interview() {
       setSaveState('failed')
       setError(e)
     } finally {
+      busyRef.current = false
       setSaving(false)
     }
   }
@@ -241,7 +296,7 @@ export default function Interview() {
                     <span key={i} className="w-[3px] rounded-full bg-orange" style={{ height: h }} />
                   ))}
                 </span>
-                <span className="text-[13px] font-bold">{pending && !inFollowUp ? 'Riya reviewed your answer' : 'Riya is asking'}</span>
+                <span className="text-[13px] font-bold">{pending && !inFollowUp ? (pendingFb?.skipped ? 'Question skipped' : 'Riya reviewed your answer') : 'Riya is asking'}</span>
               </div>
               <span className="text-xs font-semibold text-nav-muted">Riya · your AI interviewer</span>
             </div>
@@ -258,11 +313,13 @@ export default function Interview() {
               </span>
               <p className="m-0 text-2xl font-bold leading-[1.4] tracking-[-0.01em]">{shownText}</p>
               <div className="flex flex-wrap items-center gap-2.5">
-                <button type="button" onClick={() => speak(shownText, { onError: () => setMicError('Sound could not play. Check your volume and that this tab is not muted, then try again.') })} disabled={!canSpeak} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[#3A3A3A] bg-dark-raised px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">
+                <button type="button" onClick={() => speak(shownText, { onStart: () => setSpeakBlocked(false), onError: () => setMicError('Sound could not play. Check your volume and that this tab is not muted, then try again.') })} disabled={!canSpeak} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[#3A3A3A] bg-dark-raised px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">
                   <Icon name="volume" />
                   Play question again
                 </button>
-                <span className="text-[13px] text-nav-muted">{canSpeak ? 'Press to hear the question.' : 'Your browser cannot read aloud.'}</span>
+                <span className={`text-[13px] ${speakBlocked ? 'font-bold text-orange' : 'text-nav-muted'}`}>
+                  {!canSpeak ? 'Your browser cannot read aloud.' : speakBlocked ? (isMobile ? 'Your phone needs a tap before it can read aloud. Press Play question.' : 'Press Play question to hear it.') : 'Press to hear the question.'}
+                </span>
               </div>
             </div>
           </section>
@@ -270,7 +327,7 @@ export default function Interview() {
           {pending && !inFollowUp ? (
             <Card className="flex flex-col gap-[18px]">
               <h2 className="m-0 text-[19px] font-bold">Your answer</h2>
-              <p className="m-0 whitespace-pre-wrap rounded-[14px] bg-field px-4 py-3.5 text-[15px] leading-[1.6] text-ink-body">{pending.answer}</p>
+              <p className="m-0 whitespace-pre-wrap rounded-[14px] bg-field px-4 py-3.5 text-[15px] leading-[1.6] text-ink-body">{pendingFb?.skipped ? 'You skipped this question.' : pending.answer}</p>
               {pendingFb?.followUpResult && (
                 <>
                   <h2 className="m-0 text-[19px] font-bold">Your follow-up answer</h2>
@@ -317,7 +374,8 @@ export default function Interview() {
                   type="button"
                   aria-label={rec.state === 'recording' ? 'Stop recording' : rec.state === 'stopped' ? 'Record again' : 'Start recording'}
                   onClick={toggleRecord}
-                  className={`flex size-[52px] items-center justify-center rounded-full border-0 text-ink ${rec.state === 'recording' ? 'bg-white ring-4 ring-orange' : 'bg-orange'}`}
+                  disabled={saving}
+                  className={`flex size-[52px] items-center justify-center rounded-full border-0 text-ink disabled:opacity-50 ${rec.state === 'recording' ? 'bg-white ring-4 ring-orange' : 'bg-orange'}`}
                 >
                   <Icon name="mic" size={24} />
                 </button>
@@ -343,6 +401,7 @@ export default function Interview() {
                 rows={6}
                 value={answer}
                 onChange={(e) => setAnswer(e.target.value)}
+                readOnly={saving}
                 className="box-border w-full resize-y rounded-[14px] border-[1.5px] border-line-input bg-field px-4 py-3.5 text-[15px] leading-[1.6] text-ink"
               />
               <div className={`text-right text-xs ${answer.length > MAX_CHARS ? 'font-bold text-danger' : 'text-ink-3'}`}>
@@ -352,15 +411,33 @@ export default function Interview() {
             </div>
 
             {notice && <div role="alert" className="rounded-[14px] bg-orange-tint px-4 py-3 text-sm font-semibold leading-[1.5] text-orange-deep">{notice}</div>}
-            <ErrorBox error={error} onRetry={error?.code === 'CONFLICT' ? () => window.location.reload() : submit} />
+            {saving && (
+              <div role="status" className="flex flex-col gap-1 rounded-[14px] bg-blue-tint px-4 py-3 text-sm text-blue-text">
+                <span className="font-bold">
+                  {waited < 6 ? 'Riya is reading your answer…' : waited < 15 ? 'Riya is writing your feedback…' : 'Still working on it. Thank you for waiting.'}
+                </span>
+                <span>
+                  {waited < 15
+                    ? 'This usually takes a few seconds. Please do not press anything: your answer is already safe.'
+                    : 'It is taking longer than usual. Please keep this page open and do not press Submit again. If it fails, your answer stays here and you can use Try again.'}
+                </span>
+              </div>
+            )}
+            {!saving && <ErrorBox error={error} onRetry={error?.code === 'CONFLICT' ? () => window.location.reload() : submit} />}
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-[13px] text-ink-3">Your browser turns your speech into text. FinReady never saves recordings. Please do not include personal details in your answers.</span>
               <div className="flex gap-2.5">
-                {inFollowUp && (
+                {inFollowUp ? (
                   <button type="button" onClick={skipFollowUp} className={btnOutline} disabled={saving}>
                     Skip follow-up
                   </button>
+                ) : (
+                  !finished && (
+                    <button type="button" onClick={skipThis} className={btnOutline} disabled={saving}>
+                      Skip question
+                    </button>
+                  )
                 )}
                 <button type="button" onClick={startOver} className={btnOutline} disabled={saving}>
                   <Icon name="redo" />

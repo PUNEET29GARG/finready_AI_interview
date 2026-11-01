@@ -1,4 +1,4 @@
-import { canListen } from '../lib/voice.js'
+import { canListen, isAndroid, isChromeIOS, isIOS } from '../lib/voice.js'
 
 // Short, plain-English help for voice answers. Shown on the setup page and the interview page.
 export default function VoiceHelp({ defaultOpen = false }) {
@@ -21,8 +21,20 @@ export default function VoiceHelp({ defaultOpen = false }) {
           <li>Read the text. Fix any wrong words, then press Submit answer.</li>
         </ol>
         <div>
-          <strong>Microphone blocked?</strong> Click the lock icon at the left of the address bar, open Site settings, set Microphone to Allow, then reload the page.
+          <strong>Microphone blocked?</strong>{' '}
+          {isAndroid
+            ? 'On your phone, in Chrome tap the three dots at the top right, then Settings, then Site settings, then Microphone. Under Blocked, tap finready-web.pages.dev and choose Allow, then reload this page. You may also see a small icon at the left of the web address: tap it, then Permissions. Still stuck: open the phone Settings, then Apps, then Chrome, then Permissions, then Microphone, and choose Allow.'
+            : isIOS
+              ? isChromeIOS
+                ? 'On iPhone, voice needs Apple\'s speech service. Open the iPhone Settings, then General, then Keyboard, and switch on Enable Dictation. Then scroll down to Chrome and switch Microphone on, and reload this page. Voice on an iPhone is less reliable than on an Android phone or a laptop, so typing is always a good choice.'
+                : 'On iPhone, voice needs Apple\'s speech service. Open the iPhone Settings, then General, then Keyboard, and switch on Enable Dictation. Then in Safari tap the aA icon at the left of the address bar, then Website Settings, then Microphone, then Allow, and reload this page. Voice on an iPhone is less reliable than on an Android phone or a laptop, so typing is always a good choice.'
+              : 'Click the lock icon at the left of the address bar, open Site settings, set Microphone to Allow, then reload the page.'}
         </div>
+        {(isAndroid || isIOS) && (
+          <div>
+            <strong>Question not read aloud on your phone?</strong> Phones often stay silent until you tap something. Press Play question once and it will work for the rest of the interview.
+          </div>
+        )}
         <div>
           <strong>Cannot hear the question?</strong> Turn up your volume and press Play question again. You can test sound on the Interview practice page, in the Quick voice check box.
         </div>

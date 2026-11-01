@@ -1,5 +1,5 @@
-import { SYSTEM_PROMPT, PROMPT_VERSION } from '../prompts/feedback_v2.js'
-import { FOLLOWUP_SYSTEM_PROMPT, FOLLOWUP_PROMPT_VERSION } from '../prompts/followup_v2.js'
+import { SYSTEM_PROMPT, PROMPT_VERSION } from '../prompts/feedback_v4.js'
+import { FOLLOWUP_SYSTEM_PROMPT, FOLLOWUP_PROMPT_VERSION } from '../prompts/followup_v4.js'
 
 export function buildUserMessage({ topicName, question, keyPoints, expertAnswer, commonMistakes = [], answer }) {
   const safeAnswer = answer.replaceAll('</learner_answer>', '[/learner_answer]')
@@ -29,6 +29,21 @@ function extractJson(text) {
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 const list = (v, max, itemMax = 220) => (Array.isArray(v) ? v.map((x) => str(x, itemMax)).filter(Boolean).slice(0, max) : [])
 
+// The AI's private estimate: accuracy 0 to 100 and four skills 1 to 5. Anything missing or odd gives null,
+// so a bad number can never break an answer.
+export const SKILLS = ['clarity', 'structure', 'depth', 'examples']
+function cleanAssessment(a) {
+  if (!a || typeof a !== 'object') return null
+  const acc = Number(a.accuracy)
+  if (!Number.isFinite(acc)) return null
+  const skills = {}
+  for (const k of SKILLS) {
+    const v = Number(a.skills?.[k])
+    skills[k] = Number.isFinite(v) ? Math.min(5, Math.max(1, Math.round(v))) : null
+  }
+  return { accuracy: Math.min(100, Math.max(0, Math.round(acc))), skills }
+}
+
 // Checks the AI's reply and trims it into the shape we store. Throws if unusable.
 export function normalizeFeedback(raw) {
   if (!raw || typeof raw !== 'object') throw new Error('reply is not an object')
@@ -52,7 +67,8 @@ export function normalizeFeedback(raw) {
     follow_up: { ask: raw.follow_up?.ask === true && !!str(raw.follow_up?.question, 240), question: str(raw.follow_up?.question, 240) },
     topic_tag: str(raw.topic_tag, 40),
     safety,
-    scores: null, // we never show scores in v1
+    scores: null, // the learner never sees a score inside the feedback text
+    assessment: cleanAssessment(raw.assessment), // private numbers for the performance page
   }
   const flagged = safety.off_topic || safety.abuse || safety.injection_attempt || safety.distress
   if (flagged) {
@@ -64,6 +80,7 @@ export function normalizeFeedback(raw) {
     fb.key_points_covered = []
     fb.key_points_missed = []
     fb.follow_up = { ask: false, question: '' }
+    fb.assessment = null
   } else if (fb.went_well.length === 0 && fb.to_improve.length === 0) {
     // A strong answer may have little to improve, but there must be some feedback.
     throw new Error('no feedback items')
@@ -99,6 +116,7 @@ export function buildFollowUpMessage({ topicName, mainQuestion, mainAnswer, foll
 async function runFeedback({ ai, system, version, base, afterNormalize }) {
   let lastErr
   const usage = { input: 0, output: 0 } // added up over every try, so failed tries are counted too
+  const failures = [] // what went wrong on the way (for example "the paid model was busy, Gemini answered")
   let tries = 0
   for (let attempt = 0; attempt < 2; attempt++) {
     const user = attempt === 0 ? base : `${base}\n\nYour previous reply could not be used (${lastErr}). Reply with the JSON object only.`
@@ -108,20 +126,40 @@ async function runFeedback({ ai, system, version, base, afterNormalize }) {
       const text = typeof out === 'string' ? out : out.text // providers may report which model answered
       usage.input += out?.usage?.input ?? 0
       usage.output += out?.usage?.output ?? 0
+      failures.push(...(out?.failures ?? []))
       const fb = normalizeFeedback(extractJson(text))
       if (afterNormalize) afterNormalize(fb)
-      return { ...fb, prompt_version: version, model: (typeof out === 'object' && out.model) || ai.name, usage, tries }
+      return { ...fb, prompt_version: version, model: (typeof out === 'object' && out.model) || ai.name, usage, tries, ai_failures: failures.slice(0, 6) }
     } catch (e) {
       lastErr = e.message
+      failures.push(...(e.failures ?? []))
       console.error('feedback attempt failed:', e.message)
+      // Every model was just tried and none answered. Asking again straight away would only make the learner wait twice as long.
+      if (e.providerFailure) break
     }
   }
-  throw Object.assign(new Error(`AI feedback failed: ${lastErr}`), { usage, tries })
+  throw Object.assign(new Error(`AI feedback failed: ${lastErr}`), { usage, tries, failures })
 }
 
-export function generateFeedback({ ai, topicName, question, keyPoints, expertAnswer, commonMistakes, answer }) {
+// A follow-up is only worth asking when the answer was good enough. The AI is told this in the prompt;
+// this check makes sure of it, so a wrong or thin answer never gets a follow-up. minPercent is the share of
+// key points the answer must cover (default 55, setting FOLLOWUP_MIN_PERCENT).
+export function limitFollowUp(fb, keyPoints, minPercent = 55) {
+  if (!fb.follow_up?.ask) return
+  if (fb.assessment && fb.assessment.accuracy < minPercent) {
+    fb.follow_up = { ask: false, question: '' }
+    return
+  }
+  const covered = fb.key_points_covered.length
+  const missed = fb.key_points_missed.length
+  const share = covered + missed > 0 ? (covered / (covered + missed)) * 100 : null
+  const wrong = /not correct|incorrect/i.test(fb.correctness || '')
+  if (wrong || (keyPoints?.length && share !== null && share < minPercent)) fb.follow_up = { ask: false, question: '' }
+}
+
+export function generateFeedback({ ai, topicName, question, keyPoints, expertAnswer, commonMistakes, answer, followUpMinPercent = 55 }) {
   const base = buildUserMessage({ topicName, question, keyPoints, expertAnswer, commonMistakes, answer })
-  return runFeedback({ ai, system: SYSTEM_PROMPT, version: PROMPT_VERSION, base })
+  return runFeedback({ ai, system: SYSTEM_PROMPT, version: PROMPT_VERSION, base, afterNormalize: (fb) => limitFollowUp(fb, keyPoints, followUpMinPercent) })
 }
 
 // Feedback on the answer to a follow-up question. It never asks a further follow-up.

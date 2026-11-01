@@ -13,6 +13,7 @@ export function makeFake() {
     ai_calls: [],
     events: [],
     usage_daily: [],
+    app_settings: [],
   }
   for (const [topic, list] of Object.entries(seed)) {
     if (topic.startsWith('_')) continue
