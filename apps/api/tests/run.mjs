@@ -600,7 +600,7 @@ await test('prompt v2: new rules are present and the saved feedback records the 
   const spy = { name: 'spy', generate: async ({ system }) => { seen.push(system); return JSON.stringify({ title: 't', went_well: ['ok'], to_improve: ['b'], safety: {} }) } }
   await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: spy })
   for (const w of ['safety.distress', 'own words', 'personal details', 'Hinglish', 'does not answer this question']) assert.ok(seen[0].includes(w), w)
-  assert.equal(fake.T.question_attempts[0].feedback.prompt_version, 'feedback_v3')
+  assert.equal(fake.T.question_attempts[0].feedback.prompt_version, 'feedback_v4')
 })
 
 await test('admin: no daily interview limit, no AI-call limit, no strike block; learners keep their limits', async () => {
@@ -631,12 +631,114 @@ await test('follow-up: not asked for a wrong or thin answer, even if the AI asks
     assert.equal(!!r.body.feedback[0].followUp, expected)
   }
 })
-await test('prompt v3: the scope rule for follow-ups is in the prompt', async () => {
+await test('prompt v4: the scope rule for follow-ups and the private assessment are in the prompt', async () => {
   const id = await start('mf')
   let seen = ''
   const spy = { name: 'spy', generate: async ({ system }) => { seen = system; return JSON.stringify({ title: 't', went_well: ['ok'], to_improve: ['b'], safety: {} }) } }
   await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: spy })
-  for (const w of ['inside the scope of what this course teaches', 'misses about half or more of the key points']) assert.ok(seen.includes(w), w)
+  for (const w of ['inside the scope of what this course teaches', 'misses about half or more of the key points', '"assessment"', 'These numbers are private']) assert.ok(seen.includes(w), w)
+})
+
+// ---- scoring, skipping, settings, performance ----
+const rate = (acc, skill = 4, extra = {}) => ({ name: 'rate', generate: async () => JSON.stringify({ title: 't', correctness: 'This answer is correct.', went_well: ['a'], to_improve: ['b'], follow_up: { ask: false, question: '' }, assessment: { accuracy: acc, skills: { clarity: skill, structure: skill, depth: skill, examples: skill } }, safety: {}, ...extra }) })
+async function finish(topic, acc, skill = 4) {
+  const id = await start(topic)
+  for (let i = 0; i < 5; i++) await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: rate(acc, skill) })
+  return id
+}
+await test('assessment: accuracy and skills are cleaned and stored; bad or missing numbers become null; flagged answers get none', async () => {
+  const { normalizeFeedback } = await import('../src/lib/feedback.js')
+  const base = { title: 't', went_well: ['a'], to_improve: ['b'], safety: {} }
+  assert.deepEqual(normalizeFeedback({ ...base, assessment: { accuracy: 140, skills: { clarity: 9, structure: 0, depth: 'x', examples: 3.6 } } }).assessment, { accuracy: 100, skills: { clarity: 5, structure: 1, depth: null, examples: 4 } })
+  assert.equal(normalizeFeedback({ ...base, assessment: { accuracy: 'high' } }).assessment, null)
+  assert.equal(normalizeFeedback(base).assessment, null)
+  assert.equal(normalizeFeedback({ ...base, safety: { off_topic: true }, assessment: { accuracy: 90, skills: {} } }).assessment, null)
+})
+await test('follow-up: an AI accuracy below 55 means no follow-up, 55 or more keeps it', async () => {
+  for (const [acc, want] of [[40, false], [54, false], [55, true], [90, true]]) {
+    fake = makeFake(); clearCaches()
+    const id = await start('mf')
+    const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: rate(acc, 4, { follow_up: { ask: true, question: 'Why?' } }) })
+    assert.equal(!!r.body.feedback[0].followUp, want, 'accuracy ' + acc)
+  }
+})
+await test('skip: records a skipped question without any AI call or AI count, and five skips finish the interview', async () => {
+  const id = await start('mf')
+  let last
+  for (let i = 0; i < 5; i++) {
+    last = await call('POST', `/api/interviews/${id}/skip`, { body: { idempotencyKey: key() } })
+    assert.equal(last.status, 200)
+    assert.equal(last.body.feedback[i].skipped, true)
+  }
+  assert.equal(last.body.status, 'completed'); assert.equal(fake.T.question_attempts.length, 5)
+  assert.equal(fake.T.question_attempts[0].answer_text, ''); assert.equal(fake.T.question_attempts[0].feedback.assessment.accuracy, 0)
+  assert.equal(fake.T.usage_daily[0].ai_calls ?? 0, 0)
+  assert.ok(fake.T.events.some((e) => e.name === 'question_skipped'))
+  assert.equal((await call('POST', `/api/interviews/${id}/skip`, { body: { idempotencyKey: key() } })).status, 409)
+})
+await test('skip: the same key twice does not skip two questions; a bad key is refused; other people cannot skip', async () => {
+  const id = await start('mf')
+  const k = key()
+  await call('POST', `/api/interviews/${id}/skip`, { body: { idempotencyKey: k } })
+  const again = await call('POST', `/api/interviews/${id}/skip`, { body: { idempotencyKey: k } })
+  assert.equal(again.status, 200); assert.equal(fake.T.question_attempts.length, 1); assert.equal(again.body.current, 1)
+  assert.equal((await call('POST', `/api/interviews/${id}/skip`, { body: { idempotencyKey: 'x' } })).status, 400)
+  assert.equal((await call('POST', `/api/interviews/${id}/skip`, { token: 'tok-bob', body: { idempotencyKey: key() } })).status, 404)
+  const hist = await call('GET', `/api/history/${id}`)
+  assert.equal(hist.body.lines[0].skipped, true)
+})
+await test('settings: default on, only admins can read or change them, and follow-ups off stops follow-up questions', async () => {
+  assert.equal((await call('GET', '/api/admin/settings', { token: 'tok-bob', e: adminEnv })).status, 403)
+  assert.equal((await call('PATCH', '/api/admin/settings', { token: 'tok-bob', e: adminEnv, body: { followUps: false } })).status, 403)
+  assert.deepEqual((await call('GET', '/api/admin/settings', { token: 'tok-alice', e: adminEnv })).body, { showScores: true, followUps: true })
+  assert.equal((await call('PATCH', '/api/admin/settings', { token: 'tok-alice', e: adminEnv, body: {} })).status, 400)
+  const r = await call('PATCH', '/api/admin/settings', { token: 'tok-alice', e: adminEnv, body: { followUps: false, evil: 1 } })
+  assert.deepEqual(r.body, { showScores: true, followUps: false })
+  assert.equal(fake.T.app_settings.length, 1)
+  const id = await start('mf')
+  const ask = rate(90, 4, { follow_up: { ask: true, question: 'Why?' } })
+  assert.equal(!!(await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: ask })).body.feedback[0].followUp, false)
+  await call('PATCH', '/api/admin/settings', { token: 'tok-alice', e: adminEnv, body: { followUps: true } })
+  assert.equal(fake.T.app_settings.length, 1)
+  assert.equal(!!(await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: ask })).body.feedback[1].followUp, true)
+})
+await test('performance: scores, topic changes, skills and best/weakest topics; skipped questions count as 0', async () => {
+  const empty = (await call('GET', '/api/performance')).body
+  assert.equal(empty.empty, true); assert.equal(empty.topics.length, 0)
+  await finish('mf', 60, 3)
+  await finish('mf', 80, 4)
+  await finish('eq', 40, 2)
+  const p = (await call('GET', '/api/performance')).body
+  assert.equal(p.showScores, true); assert.equal(p.empty, false)
+  assert.equal(p.kpis.average, 6); assert.equal(p.kpis.best.topic, 'MF name'); assert.equal(p.kpis.best.score, 8)
+  assert.equal(p.kpis.needsPractice.topic, 'EQ name'); assert.equal(p.kpis.needsPractice.band, 'needs_work')
+  assert.deepEqual(p.kpis.improvement, { topic: 'MF name', change: 2 })
+  assert.equal(p.chart.length, 3)
+  const mf = p.topics.find((t) => t.topicId === 'mf')
+  assert.equal(mf.attempts, 2); assert.deepEqual(mf.tries, [6, 8]); assert.equal(mf.change, 2); assert.equal(mf.trend, 'improving'); assert.equal(mf.questions.length, 5)
+  // each interview picks its questions at random from the topic, so a question may be missing from one try (shown as a dash)
+  assert.ok(mf.questions.every((q) => q.scores.length === 2))
+  const both = mf.questions.filter((q) => q.scores.every((x) => x !== null)); assert.ok(both.length >= 4); assert.deepEqual(both[0].scores, [6, 8])
+  assert.equal(p.skills.find((s) => s.key === 'clarity').value, 3) // mean of the last five interviews: (3*5 + 4*5 + 2*5)/15 = 3
+  assert.equal(p.latest.topic, 'EQ name'); assert.equal(p.latest.score, 4); assert.equal(p.latest.questions.length, 5)
+  // a skipped interview counts as 0
+  const sid = (await call('POST', '/api/interviews', { body: { topicId: 'val' }, token: 'tok-alice', e: adminEnv })).body.id // admin: no daily interview limit
+  for (let i = 0; i < 5; i++) await call('POST', `/api/interviews/${sid}/skip`, { body: { idempotencyKey: key() } })
+  const q = (await call('GET', '/api/performance')).body
+  assert.equal(q.topics.find((t) => t.topicId === 'val').latest, 0)
+})
+await test('performance: with scores switched off the server sends bands and trends but no numbers', async () => {
+  await finish('mf', 60, 3)
+  await finish('mf', 80, 4)
+  await call('PATCH', '/api/admin/settings', { token: 'tok-alice', e: adminEnv, body: { showScores: false } })
+  const p = (await call('GET', '/api/performance')).body
+  assert.equal(p.showScores, false)
+  const text = JSON.stringify(p)
+  assert.equal(p.kpis.average, null); assert.equal(p.kpis.best.score, null); assert.equal(p.kpis.best.band, 'strong')
+  const mf = p.topics[0]
+  assert.equal(mf.latest, null); assert.equal(mf.change, null); assert.deepEqual(mf.tries, [null, null]); assert.equal(mf.trend, 'improving'); assert.equal(mf.band, 'strong')
+  assert.ok(p.chart.every((c) => c.score === null && c.band)); assert.ok(p.skills.every((s) => s.value === null && s.band))
+  assert.ok(!/"score":\d|"latest":\d|"change":\d/.test(text), 'no numbers in the reply')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

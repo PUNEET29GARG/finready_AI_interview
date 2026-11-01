@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import Icon from '../components/Icon.jsx'
 import Riya from '../components/Riya.jsx'
 import { Card, ErrorBox, Loading, Segmented, btnOutline, useLoad } from '../components/ui.jsx'
-import { getAccount, getInterview, submitAnswer, submitFollowUp } from '../data/api.js'
+import { getAccount, getInterview, skipQuestion as skipQuestionApi, submitAnswer, submitFollowUp } from '../data/api.js'
 import VoiceHelp from '../components/VoiceHelp.jsx'
 import { canListen, canSpeak, ensureMicrophone, isMobile, listen, micErrorMessage, primeSpeech, speak, stopSpeaking } from '../lib/voice.js'
 
@@ -174,6 +174,30 @@ export default function Interview() {
     setFollowSkipped(true)
   }
 
+  // The learner does not know the answer, or does not want to answer. Nothing is sent to the AI.
+  async function skipThis() {
+    if (!window.confirm('Skip this question? It will show as skipped, and you will see the strong answer so you can learn it.')) return
+    recRef.current?.hardStop()
+    stopSpeaking()
+    setSaving(true)
+    setError(null)
+    try {
+      const updated = await skipQuestionApi(iv.id, key.current)
+      key.current = newKey()
+      setSaveState('saved')
+      setNotice(null)
+      setIv(updated)
+      setPending({ index: iv.current, answer: '' })
+      setAnswer('')
+      setRec({ state: 'idle', seconds: 0 })
+    } catch (e) {
+      setSaveState('failed')
+      setError(e)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   function nextQuestion() {
     primeSpeech()
     setPending(null)
@@ -257,7 +281,7 @@ export default function Interview() {
                     <span key={i} className="w-[3px] rounded-full bg-orange" style={{ height: h }} />
                   ))}
                 </span>
-                <span className="text-[13px] font-bold">{pending && !inFollowUp ? 'Riya reviewed your answer' : 'Riya is asking'}</span>
+                <span className="text-[13px] font-bold">{pending && !inFollowUp ? (pendingFb?.skipped ? 'Question skipped' : 'Riya reviewed your answer') : 'Riya is asking'}</span>
               </div>
               <span className="text-xs font-semibold text-nav-muted">Riya · your AI interviewer</span>
             </div>
@@ -288,7 +312,7 @@ export default function Interview() {
           {pending && !inFollowUp ? (
             <Card className="flex flex-col gap-[18px]">
               <h2 className="m-0 text-[19px] font-bold">Your answer</h2>
-              <p className="m-0 whitespace-pre-wrap rounded-[14px] bg-field px-4 py-3.5 text-[15px] leading-[1.6] text-ink-body">{pending.answer}</p>
+              <p className="m-0 whitespace-pre-wrap rounded-[14px] bg-field px-4 py-3.5 text-[15px] leading-[1.6] text-ink-body">{pendingFb?.skipped ? 'You skipped this question.' : pending.answer}</p>
               {pendingFb?.followUpResult && (
                 <>
                   <h2 className="m-0 text-[19px] font-bold">Your follow-up answer</h2>
@@ -375,10 +399,16 @@ export default function Interview() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-[13px] text-ink-3">Your browser turns your speech into text. FinReady never saves recordings. Please do not include personal details in your answers.</span>
               <div className="flex gap-2.5">
-                {inFollowUp && (
+                {inFollowUp ? (
                   <button type="button" onClick={skipFollowUp} className={btnOutline} disabled={saving}>
                     Skip follow-up
                   </button>
+                ) : (
+                  !finished && (
+                    <button type="button" onClick={skipThis} className={btnOutline} disabled={saving}>
+                      Skip question
+                    </button>
+                  )
                 )}
                 <button type="button" onClick={startOver} className={btnOutline} disabled={saving}>
                   <Icon name="redo" />

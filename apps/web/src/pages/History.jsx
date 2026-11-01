@@ -52,7 +52,7 @@ export default function History() {
     <>
       <PageHeader
         title="Interview history"
-        subtitle="Full interview details are kept for 90 days. We keep your last 2 tries for each topic. Your progress summary is kept for 1 year."
+        subtitle="Full interview details are kept for 90 days. We keep your last 3 tries for each topic. Your progress summary is kept for 1 year."
       >
         <Segmented label="Filter by status" value={filter} options={FILTERS} onChange={setFilter} />
       </PageHeader>

@@ -32,6 +32,10 @@ export const startInterview = (topicId) => request('POST', '/api/interviews', { 
 export const getInterview = (id) => request('GET', `/api/interviews/${id}`)
 export const submitAnswer = (id, answer, idempotencyKey) => request('POST', `/api/interviews/${id}/answers`, { answer, idempotencyKey })
 export const submitFollowUp = (id, idx, answer, idempotencyKey) => request('POST', `/api/interviews/${id}/followups`, { idx, answer, idempotencyKey })
+export const getPerformance = () => request('GET', '/api/performance')
+export const skipQuestion = (id, idempotencyKey) => request('POST', `/api/interviews/${id}/skip`, { idempotencyKey })
+export const getAdminSettings = () => request('GET', '/api/admin/settings')
+export const updateAdminSettings = (patch) => request('PATCH', '/api/admin/settings', patch)
 export const getAdminUsage = (days = 7) => request('GET', `/api/admin/usage?days=${days}`)
 export const getAdminFunnel = (days = 30) => request('GET', `/api/admin/funnel?days=${days}`)
 // Tells the server a learner opened the app. Never shown to the learner and never allowed to fail loudly.

@@ -1,5 +1,5 @@
-import { SYSTEM_PROMPT, PROMPT_VERSION } from '../prompts/feedback_v3.js'
-import { FOLLOWUP_SYSTEM_PROMPT, FOLLOWUP_PROMPT_VERSION } from '../prompts/followup_v3.js'
+import { SYSTEM_PROMPT, PROMPT_VERSION } from '../prompts/feedback_v4.js'
+import { FOLLOWUP_SYSTEM_PROMPT, FOLLOWUP_PROMPT_VERSION } from '../prompts/followup_v4.js'
 
 export function buildUserMessage({ topicName, question, keyPoints, expertAnswer, commonMistakes = [], answer }) {
   const safeAnswer = answer.replaceAll('</learner_answer>', '[/learner_answer]')
@@ -29,6 +29,21 @@ function extractJson(text) {
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 const list = (v, max, itemMax = 220) => (Array.isArray(v) ? v.map((x) => str(x, itemMax)).filter(Boolean).slice(0, max) : [])
 
+// The AI's private estimate: accuracy 0 to 100 and four skills 1 to 5. Anything missing or odd gives null,
+// so a bad number can never break an answer.
+export const SKILLS = ['clarity', 'structure', 'depth', 'examples']
+function cleanAssessment(a) {
+  if (!a || typeof a !== 'object') return null
+  const acc = Number(a.accuracy)
+  if (!Number.isFinite(acc)) return null
+  const skills = {}
+  for (const k of SKILLS) {
+    const v = Number(a.skills?.[k])
+    skills[k] = Number.isFinite(v) ? Math.min(5, Math.max(1, Math.round(v))) : null
+  }
+  return { accuracy: Math.min(100, Math.max(0, Math.round(acc))), skills }
+}
+
 // Checks the AI's reply and trims it into the shape we store. Throws if unusable.
 export function normalizeFeedback(raw) {
   if (!raw || typeof raw !== 'object') throw new Error('reply is not an object')
@@ -52,7 +67,8 @@ export function normalizeFeedback(raw) {
     follow_up: { ask: raw.follow_up?.ask === true && !!str(raw.follow_up?.question, 240), question: str(raw.follow_up?.question, 240) },
     topic_tag: str(raw.topic_tag, 40),
     safety,
-    scores: null, // we never show scores in v1
+    scores: null, // the learner never sees a score inside the feedback text
+    assessment: cleanAssessment(raw.assessment), // private numbers for the performance page
   }
   const flagged = safety.off_topic || safety.abuse || safety.injection_attempt || safety.distress
   if (flagged) {
@@ -64,6 +80,7 @@ export function normalizeFeedback(raw) {
     fb.key_points_covered = []
     fb.key_points_missed = []
     fb.follow_up = { ask: false, question: '' }
+    fb.assessment = null
   } else if (fb.went_well.length === 0 && fb.to_improve.length === 0) {
     // A strong answer may have little to improve, but there must be some feedback.
     throw new Error('no feedback items')
@@ -124,6 +141,10 @@ async function runFeedback({ ai, system, version, base, afterNormalize }) {
 // key points the answer must cover (default 55, setting FOLLOWUP_MIN_PERCENT).
 export function limitFollowUp(fb, keyPoints, minPercent = 55) {
   if (!fb.follow_up?.ask) return
+  if (fb.assessment && fb.assessment.accuracy < minPercent) {
+    fb.follow_up = { ask: false, question: '' }
+    return
+  }
   const covered = fb.key_points_covered.length
   const missed = fb.key_points_missed.length
   const share = covered + missed > 0 ? (covered / (covered + missed)) * 100 : null

@@ -7,7 +7,7 @@ export const FLAGS = {
   history: true,
   account: true,
   clearMyDoubt: false,
-  performance: false,
+  performance: true,
   questionBank: false,
   prepBook: false,
   streak: false,

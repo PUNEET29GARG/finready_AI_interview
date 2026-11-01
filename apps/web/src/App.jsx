@@ -10,6 +10,7 @@ import HistoryReview from './pages/HistoryReview.jsx'
 import Account from './pages/Account.jsx'
 import SignIn from './pages/SignIn.jsx'
 import Admin from './pages/Admin.jsx'
+import Performance from './pages/Performance.jsx'
 
 // Everything except /signin needs a signed-in learner.
 function RequireAuth({ children }) {
@@ -30,6 +31,7 @@ export default function App() {
         <Route path="/interview/:id" element={<Interview />} />
         <Route path="/history" element={<History />} />
         <Route path="/history/:id" element={<HistoryReview />} />
+        <Route path="/performance" element={<Performance />} />
         <Route path="/account" element={<Account />} />
         <Route path="/admin" element={<Admin />} />
         <Route path="*" element={<Navigate to="/home" replace />} />
