@@ -116,6 +116,7 @@ export function buildFollowUpMessage({ topicName, mainQuestion, mainAnswer, foll
 async function runFeedback({ ai, system, version, base, afterNormalize }) {
   let lastErr
   const usage = { input: 0, output: 0 } // added up over every try, so failed tries are counted too
+  const failures = [] // what went wrong on the way (for example "the paid model was busy, Gemini answered")
   let tries = 0
   for (let attempt = 0; attempt < 2; attempt++) {
     const user = attempt === 0 ? base : `${base}\n\nYour previous reply could not be used (${lastErr}). Reply with the JSON object only.`
@@ -125,15 +126,19 @@ async function runFeedback({ ai, system, version, base, afterNormalize }) {
       const text = typeof out === 'string' ? out : out.text // providers may report which model answered
       usage.input += out?.usage?.input ?? 0
       usage.output += out?.usage?.output ?? 0
+      failures.push(...(out?.failures ?? []))
       const fb = normalizeFeedback(extractJson(text))
       if (afterNormalize) afterNormalize(fb)
-      return { ...fb, prompt_version: version, model: (typeof out === 'object' && out.model) || ai.name, usage, tries }
+      return { ...fb, prompt_version: version, model: (typeof out === 'object' && out.model) || ai.name, usage, tries, ai_failures: failures.slice(0, 6) }
     } catch (e) {
       lastErr = e.message
+      failures.push(...(e.failures ?? []))
       console.error('feedback attempt failed:', e.message)
+      // Every model was just tried and none answered. Asking again straight away would only make the learner wait twice as long.
+      if (e.providerFailure) break
     }
   }
-  throw Object.assign(new Error(`AI feedback failed: ${lastErr}`), { usage, tries })
+  throw Object.assign(new Error(`AI feedback failed: ${lastErr}`), { usage, tries, failures })
 }
 
 // A follow-up is only worth asking when the answer was good enough. The AI is told this in the prompt;

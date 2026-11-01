@@ -36,8 +36,17 @@ export default function Interview() {
   const [answer, setAnswer] = useState('')
   const [rec, setRec] = useState({ state: 'idle', seconds: 0 }) // idle | recording | stopped
   const [saving, setSaving] = useState(false)
+  const busyRef = useRef(false) // blocks a second tap before the screen has updated
+  const [waited, setWaited] = useState(0) // seconds the learner has been waiting for the review
   const [saveState, setSaveState] = useState('saved') // saved | failed
   const [error, setError] = useState(null)
+
+  // Count the seconds while an answer is being reviewed, so the learner can see it is working.
+  useEffect(() => {
+    if (!saving) { setWaited(0); return undefined }
+    const t = setInterval(() => setWaited((w) => w + 1), 1000)
+    return () => clearInterval(t)
+  }, [saving])
   const key = useRef(newKey()) // same key on a retry, so an answer is never counted twice
 
   // Start from the saved draft for this question.
@@ -176,7 +185,9 @@ export default function Interview() {
 
   // The learner does not know the answer, or does not want to answer. Nothing is sent to the AI.
   async function skipThis() {
+    if (busyRef.current) return
     if (!window.confirm('Skip this question? It will show as skipped, and you will see the strong answer so you can learn it.')) return
+    busyRef.current = true
     recRef.current?.hardStop()
     stopSpeaking()
     setSaving(true)
@@ -194,6 +205,7 @@ export default function Interview() {
       setSaveState('failed')
       setError(e)
     } finally {
+      busyRef.current = false
       setSaving(false)
     }
   }
@@ -207,6 +219,8 @@ export default function Interview() {
   }
 
   async function submit() {
+    if (busyRef.current) return // already sending: a second tap must not start a second review
+    busyRef.current = true
     recRef.current?.hardStop()
     stopSpeaking()
     setSaving(true)
@@ -228,6 +242,7 @@ export default function Interview() {
       setSaveState('failed')
       setError(e)
     } finally {
+      busyRef.current = false
       setSaving(false)
     }
   }
@@ -359,7 +374,8 @@ export default function Interview() {
                   type="button"
                   aria-label={rec.state === 'recording' ? 'Stop recording' : rec.state === 'stopped' ? 'Record again' : 'Start recording'}
                   onClick={toggleRecord}
-                  className={`flex size-[52px] items-center justify-center rounded-full border-0 text-ink ${rec.state === 'recording' ? 'bg-white ring-4 ring-orange' : 'bg-orange'}`}
+                  disabled={saving}
+                  className={`flex size-[52px] items-center justify-center rounded-full border-0 text-ink disabled:opacity-50 ${rec.state === 'recording' ? 'bg-white ring-4 ring-orange' : 'bg-orange'}`}
                 >
                   <Icon name="mic" size={24} />
                 </button>
@@ -385,6 +401,7 @@ export default function Interview() {
                 rows={6}
                 value={answer}
                 onChange={(e) => setAnswer(e.target.value)}
+                readOnly={saving}
                 className="box-border w-full resize-y rounded-[14px] border-[1.5px] border-line-input bg-field px-4 py-3.5 text-[15px] leading-[1.6] text-ink"
               />
               <div className={`text-right text-xs ${answer.length > MAX_CHARS ? 'font-bold text-danger' : 'text-ink-3'}`}>
@@ -394,7 +411,19 @@ export default function Interview() {
             </div>
 
             {notice && <div role="alert" className="rounded-[14px] bg-orange-tint px-4 py-3 text-sm font-semibold leading-[1.5] text-orange-deep">{notice}</div>}
-            <ErrorBox error={error} onRetry={error?.code === 'CONFLICT' ? () => window.location.reload() : submit} />
+            {saving && (
+              <div role="status" className="flex flex-col gap-1 rounded-[14px] bg-blue-tint px-4 py-3 text-sm text-blue-text">
+                <span className="font-bold">
+                  {waited < 6 ? 'Riya is reading your answer…' : waited < 15 ? 'Riya is writing your feedback…' : 'Still working on it. Thank you for waiting.'}
+                </span>
+                <span>
+                  {waited < 15
+                    ? 'This usually takes a few seconds. Please do not press anything: your answer is already safe.'
+                    : 'It is taking longer than usual. Please keep this page open and do not press Submit again. If it fails, your answer stays here and you can use Try again.'}
+                </span>
+              </div>
+            )}
+            {!saving && <ErrorBox error={error} onRetry={error?.code === 'CONFLICT' ? () => window.location.reload() : submit} />}
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-[13px] text-ink-3">Your browser turns your speech into text. FinReady never saves recordings. Please do not include personal details in your answers.</span>

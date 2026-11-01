@@ -171,7 +171,8 @@ async function logAiNow(ctx, { interviewId, purpose, ok, ms, fb, err }) {
         input_tokens: u.input ?? 0,
         output_tokens: u.output ?? 0,
         tries: fb?.tries ?? err?.tries ?? 1,
-        error: err ? String(err.message ?? err).slice(0, 300) : null,
+        // A failed call keeps its error. A call that worked after a fallback keeps what went wrong on the way.
+        error: err ? [String(err.message ?? err), ...(err.failures ?? [])].join(' | ').slice(0, 500) : fb?.ai_failures?.length ? fb.ai_failures.join(' | ').slice(0, 500) : null,
       },
     ])
   } catch (e) {
@@ -815,6 +816,12 @@ router.add('GET', '/api/admin/usage', async (ctx) => {
       perLearnerInterviews: dailyInterviews(ctx),
       providerDailyRequests: Number.isFinite(providerDaily) && providerDaily > 0 ? providerDaily : null,
     },
+    // The latest calls that had a problem: either they failed, or another model had to step in.
+    recentProblems: rows
+      .filter((r) => r.error)
+      .slice(-15)
+      .reverse()
+      .map((r) => ({ at: r.created_at, ok: r.ok, purpose: r.purpose, model: r.model || '', error: r.error })),
     truncated: rows.length >= 20000,
   }
 })

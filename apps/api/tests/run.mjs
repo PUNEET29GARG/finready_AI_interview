@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { handle } from '../src/app.js'
 import { makeFake } from './fake-supabase.mjs'
-import { makeAi } from '../src/lib/ai.js'
+import { makeAi, resetAiCooloff } from '../src/lib/ai.js'
 import { clearCaches } from '../src/lib/cache.js'
 
 const env = { SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_SECRET_KEY: 'sb_secret_fake', ALLOWED_ORIGINS: 'http://localhost:5173', AI_PROVIDER: 'mock', LOG_TIMING: '0' }
@@ -24,6 +24,7 @@ const key = () => `key-${Date.now()}-${n++}`
 async function test(name, fn) {
   fake = makeFake()
   clearCaches()
+  resetAiCooloff()
   const origErr = console.error
   console.error = () => {}
   try {
@@ -263,7 +264,7 @@ await test('Gemini: a bad API key stops at once instead of trying every model', 
   const id = await start()
   const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai })
   assert.equal(r.status, 502); assert.equal(r.body.error.code, 'AI_ERROR')
-  assert.equal(calls.length, 2) // one try per feedback attempt (2), no fall-through to model-b
+  assert.equal(calls.length, 1) // stops at once: no fall-through to model-b and no second round
 })
 await test('Gemini: a timeout (browser AbortError) falls through to the next model', async () => {
   const good = JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: 't', went_well: ['a'], to_improve: ['b'], safety: {} }) }] } }] })
@@ -552,6 +553,7 @@ await test('bedrock: Converse request, bearer key, text and token counts are rea
 })
 await test('bedrock: any Bedrock problem (bad key, busy, no credit) falls through to Gemini', async () => {
   for (const status of [403, 429, 500]) {
+    resetAiCooloff()
     const calls = []
     const gf = async (url) => {
       calls.push(url)
@@ -569,6 +571,49 @@ await test('bedrock: not configured is skipped without any call to Amazon', asyn
   const ai = makeAi({ AI_PROVIDER: 'bedrock,gemini', GEMINI_API_KEY: 'g', GEMINI_MODELS: 'gm' }, gf)
   const r = await ai.generate({ system: 's', user: 'u' })
   assert.equal(r.model, 'gemini:gm'); assert.ok(calls.every((u) => !u.includes('bedrock')))
+})
+await test('ai: a failing model is tried last for a minute, a recovered one goes back to the front, and failures are reported', async () => {
+  const order = []
+  let down = true
+  const gf = async (url) => {
+    order.push(url.includes('bedrock') ? 'bedrock' : 'gemini')
+    if (url.includes('bedrock') && down) return new Response('{"message":"Too many requests"}', { status: 429 })
+    const body = url.includes('bedrock') ? { output: { message: { content: [{ text: '{"a":1}' }] } }, usage: {} } : { candidates: [{ content: { parts: [{ text: '{"a":2}' }] } }] }
+    return new Response(JSON.stringify(body), { status: 200 })
+  }
+  const ai = makeAi({ AI_PROVIDER: 'bedrock,gemini', BEDROCK_API_KEY: 'k', BEDROCK_REGION: 'r', BEDROCK_MODEL: 'm', GEMINI_API_KEY: 'g', GEMINI_MODELS: 'gm' }, gf)
+  const first = await ai.generate({ system: 's', user: 'u' })
+  assert.deepEqual(order, ['bedrock', 'gemini']); assert.equal(first.model, 'gemini:gm')
+  assert.ok(first.failures[0].includes('Bedrock m HTTP 429'), 'the reason is kept')
+  order.length = 0
+  await ai.generate({ system: 's', user: 'u' })
+  assert.deepEqual(order, ['gemini'], 'Bedrock is not tried first while it is cooling off')
+  resetAiCooloff(); down = false; order.length = 0
+  const back = await ai.generate({ system: 's', user: 'u' })
+  assert.equal(back.model, 'bedrock:m'); assert.deepEqual(back.failures, [])
+})
+await test('ai: when every model fails the learner is not made to wait twice, and the reasons are logged', async () => {
+  let calls = 0
+  const gf = async () => (calls++, new Response('{"message":"busy"}', { status: 503 }))
+  const real = makeAi({ AI_PROVIDER: 'bedrock,gemini', BEDROCK_API_KEY: 'k', BEDROCK_REGION: 'r', BEDROCK_MODEL: 'm', GEMINI_API_KEY: 'g', GEMINI_MODELS: 'g1,g2' }, gf)
+  const id = await start('mf')
+  const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai: real })
+  assert.equal(r.status, 502); assert.equal(calls, 3, 'each model once, no second round')
+  const row = fake.T.ai_calls.at(-1)
+  assert.equal(row.ok, false); assert.ok(row.error.includes('Bedrock m HTTP 503') && row.error.includes('g2'))
+})
+await test('ai: a fallback that worked is logged with its reason and shown as a recent problem on the admin page', async () => {
+  const gf = async (url) => url.includes('bedrock')
+    ? new Response('{"message":"expired"}', { status: 403 })
+    : new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: 't', went_well: ['a'], to_improve: ['b'], safety: {} }) }] } }] }), { status: 200 })
+  const ai = makeAi({ AI_PROVIDER: 'bedrock,gemini', BEDROCK_API_KEY: 'k', BEDROCK_REGION: 'r', BEDROCK_MODEL: 'm', GEMINI_API_KEY: 'g', GEMINI_MODELS: 'gm' }, gf)
+  const id = await start('mf')
+  const r = await call('POST', `/api/interviews/${id}/answers`, { body: { answer: GOOD, idempotencyKey: key() }, ai })
+  assert.equal(r.status, 200)
+  const row = fake.T.ai_calls.at(-1)
+  assert.equal(row.ok, true); assert.equal(row.model, 'gemini:gm'); assert.ok(row.error.includes('Bedrock m HTTP 403'))
+  const u = (await call('GET', '/api/admin/usage?days=3', { token: 'tok-alice', e: adminEnv })).body
+  assert.equal(u.recentProblems.length, 1); assert.equal(u.recentProblems[0].ok, true); assert.ok(u.recentProblems[0].error.includes('403'))
 })
 await test('distress: a clear message gets a caring notice, no AI call, no strike, nothing stored', async () => {
   const id = await start('mf')

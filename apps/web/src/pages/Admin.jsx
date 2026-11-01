@@ -150,6 +150,16 @@ function Usage({ days }) {
       </div>
 
       <Card className="flex flex-col gap-3">
+        <h2 className="m-0 text-[19px] font-bold">Recent AI problems</h2>
+        <p className="m-0 text-xs text-muted">Calls that failed, or where another model had to step in. The note says why.</p>
+        {(u.recentProblems ?? []).length === 0 ? (
+          <p className="m-0 text-sm text-muted">No problems in this period.</p>
+        ) : (
+          <Table head={['When', 'Result', 'Answered by', 'What happened']} rows={u.recentProblems.map((x) => [new Date(x.at).toLocaleString(), x.ok ? 'Worked after fallback' : 'Failed', x.model || '-', x.error])} />
+        )}
+      </Card>
+
+      <Card className="flex flex-col gap-3">
         <h2 className="m-0 text-[19px] font-bold">Heaviest users</h2>
         <Table
           head={['Learner', 'Calls', 'Tokens in', 'Tokens out']}

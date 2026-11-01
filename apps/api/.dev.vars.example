@@ -11,9 +11,10 @@ SUPABASE_SECRET_KEY=paste-the-secret-key-here
 # GEMINI_DAILY_REQUESTS=500
 # One line per request in the API window (time and database calls). Set to 0 to silence it:
 # LOG_TIMING=0
-# AI_DEADLINE_MS=25000   (optional: the most time, in milliseconds, all AI models together may take for one answer)
+# AI_DEADLINE_MS=35000   (optional: the most time, in milliseconds, all AI models together may take for one answer)
 # Amazon Bedrock (paid). Used only when AI_PROVIDER contains "bedrock":
 # BEDROCK_API_KEY=paste-the-bedrock-api-key-here
 # BEDROCK_REGION=ap-south-1
 # BEDROCK_MODEL=the-model-or-inference-profile-id-you-enabled
 # FOLLOWUP_MIN_PERCENT=55   (optional: a follow-up is only asked when the answer covers at least this share of the key points)
+# BEDROCK_TIMEOUT_MS=12000   (optional: the most time Amazon gets before the next model is tried)

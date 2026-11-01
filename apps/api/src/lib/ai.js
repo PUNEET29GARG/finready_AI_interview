@@ -4,7 +4,13 @@
 //   "mock"    built-in fake reviewer (no key)
 //   "bedrock" Amazon Bedrock (paid), needs BEDROCK_API_KEY, BEDROCK_REGION, BEDROCK_MODEL
 //   "gemini"  Google Gemini (free tier), needs GEMINI_API_KEY; GEMINI_MODELS lists the models to try
-// One overall time limit (AI_DEADLINE_MS, default 25 seconds) covers every try together.
+// One overall time limit (AI_DEADLINE_MS, default 35 seconds) covers every try together.
+// A provider that fails (busy, throttled, slow, bad key) is tried LAST for the next minute, so learners
+// do not wait for it again and again. If it answers again later, it goes back to the front.
+
+const COOL_OFF_MS = 60_000
+const coolOff = new Map() // attempt id -> time until it is tried last
+export const resetAiCooloff = () => coolOff.clear() // for tests
 
 export function makeAi(env, f = fetch) {
   const names = (env.AI_PROVIDER || 'mock').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean)
@@ -15,28 +21,36 @@ export function makeAi(env, f = fetch) {
     else if (n === 'bedrock') attempts.push(bedrockAttempt(env, f))
     else throw new Error(`Unknown AI_PROVIDER "${n}"`)
   }
-  const deadlineMs = Number(env.AI_DEADLINE_MS) > 0 ? Number(env.AI_DEADLINE_MS) : 25000
+  const deadlineMs = Number(env.AI_DEADLINE_MS) > 0 ? Number(env.AI_DEADLINE_MS) : 35000
   return {
     name: names.join('+') + ':' + attempts.map((a) => a.label).join('|'),
     async generate({ system, user, maxTokens = 2048 }) {
       let lastErr
+      const failures = [] // what went wrong on the way, kept for the admin page
       const started = Date.now()
-      for (const a of attempts) {
+      const now = Date.now()
+      const cooling = (a) => (coolOff.get(a.id) ?? 0) > now
+      const ordered = [...attempts.filter((a) => !cooling(a)), ...attempts.filter(cooling)]
+      for (const a of ordered) {
         const left = deadlineMs - (Date.now() - started)
         if (lastErr && left < 2000) {
           console.error('AI deadline reached, not trying more models')
+          failures.push('time ran out before the next model could be tried')
           break
         }
         try {
           const r = await a.call({ system, user, maxTokens }, left)
-          return { text: r.text, usage: r.usage, model: a.id }
+          coolOff.delete(a.id)
+          return { text: r.text, usage: r.usage, model: a.id, failures }
         } catch (e) {
           lastErr = e
+          failures.push(String(e.message).slice(0, 200))
           console.error('AI model failed:', e.message)
+          if (e.skip) coolOff.set(a.id, Date.now() + COOL_OFF_MS)
           if (!e.skip) break // e.g. a bad Gemini key: the other Gemini models will not help
         }
       }
-      throw lastErr
+      throw Object.assign(lastErr ?? new Error('No AI model is set up'), { failures, providerFailure: true })
     },
   }
 }
@@ -135,7 +149,7 @@ function bedrockAttempt(env, f) {
           }),
         },
         `Bedrock ${model}`,
-        Math.min(20000, left),
+        Math.min(Number(env.BEDROCK_TIMEOUT_MS) > 0 ? Number(env.BEDROCK_TIMEOUT_MS) : 12000, left),
       )
       if (!res.ok) {
         const err = new Error(`Bedrock ${model} HTTP ${res.status}: ${(await res.text()).slice(0, 160).replace(/\s+/g, ' ')}`)
