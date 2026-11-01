@@ -3,13 +3,15 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import Icon from '../components/Icon.jsx'
 import Riya from '../components/Riya.jsx'
 import { Card, ErrorBox, Loading, Segmented, btnOutline, useLoad } from '../components/ui.jsx'
-import { getAccount, getInterview, skipQuestion as skipQuestionApi, submitAnswer, submitFollowUp } from '../data/api.js'
+import { getAccount, getInterview, skipQuestion as skipQuestionApi, submitAnswer, submitFollowUp, trackEvent } from '../data/api.js'
 import VoiceHelp from '../components/VoiceHelp.jsx'
 import { canListen, canSpeak, ensureMicrophone, isMobile, listen, micErrorMessage, primeSpeech, speak, stopSpeaking } from '../lib/voice.js'
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()))
 const VOICE_READY = canListen // speech-to-text needs Chrome or Edge
 const MAX_CHARS = 3000 // same limit as the server
+// Tells the server what kind of microphone problem happened (never what was said).
+const voiceKind = (code) => (/not-allowed|denied|permission/i.test(code) ? 'mic_blocked' : /no-speech/i.test(code) ? 'no_speech' : 'unsupported')
 const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 export default function Interview() {
@@ -144,6 +146,7 @@ export default function Interview() {
     // Ask for the microphone first, so a phone shows its normal allow question (and not just a desktop-style message).
     const problem = await ensureMicrophone()
     if (problem) {
+      trackEvent('voice_issue', { kind: voiceKind(String(problem)) })
       setMicError(micErrorMessage(problem))
       return
     }
@@ -156,7 +159,10 @@ export default function Interview() {
           recRef.current = null
           setRec((r) => ({ ...r, state: 'stopped' }))
         },
-        onError: (code) => setMicError(micErrorMessage(code)),
+        onError: (code) => {
+          trackEvent('voice_issue', { kind: voiceKind(String(code)) })
+          setMicError(micErrorMessage(code))
+        },
       })
     } catch {
       setMicError(micErrorMessage(''))

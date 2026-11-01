@@ -40,6 +40,13 @@ export const getAdminUsage = (days = 7) => request('GET', `/api/admin/usage?days
 export const getAdminFunnel = (days = 30) => request('GET', `/api/admin/funnel?days=${days}`)
 // Tells the server a learner opened the app. Never shown to the learner and never allowed to fail loudly.
 export const trackAppOpen = () => request('POST', '/api/events', { name: 'app_open' }).catch(() => {})
+export const getActivityLearners = (days = 30) => request('GET', `/api/admin/activity/learners?days=${days}`)
+export const getActivityFrequency = () => request('GET', '/api/admin/activity/frequency')
+export const getActivityLearner = (id) => request('GET', `/api/admin/activity/learner/${encodeURIComponent(id)}`)
+export const getActivityFlagged = (days = 90) => request('GET', `/api/admin/activity/flagged?days=${days}`)
+export const getActivityEvents = (days = 30) => request('GET', `/api/admin/activity/events?days=${days}`)
+// Small facts only the browser can see (which screen is open, a microphone problem). Never allowed to fail loudly.
+export const trackEvent = (name, extra = {}) => request('POST', '/api/events', { name, ...extra }).catch(() => {})
 export const listHistory = (filter = 'all') => request('GET', `/api/history?filter=${encodeURIComponent(filter)}`)
 export const getHistoryItem = (id) => request('GET', `/api/history/${id}`)
 export const deleteInterview = (id) => request('DELETE', `/api/interviews/${id}`)

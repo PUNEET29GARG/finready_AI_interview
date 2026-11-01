@@ -45,6 +45,15 @@ export async function ensureProfile(ctx) {
     ;[p] = (await db.insert('profiles', [{ id: user.id, name: defaultName(user) }], { ignoreDuplicates: true })) ?? []
     if (!p) [p] = await db.select('profiles', { filters: { id: eq(user.id) }, limit: 1 })
   }
+  // Keep the learner's email on the profile so admin pages can show who is who.
+  if (user.email && p && p.email !== user.email) {
+    try {
+      await db.update('profiles', { id: eq(user.id) }, { email: user.email })
+      p = { ...p, email: user.email }
+    } catch (e) {
+      console.error('email sync failed:', e.message)
+    }
+  }
   setCached('p:' + user.id, p, 60_000)
   ctx.profile = p
 }
@@ -184,12 +193,39 @@ async function logAiNow(ctx, { interviewId, purpose, ok, ms, fb, err }) {
 function track(ctx, name, props = {}) {
   return defer(ctx, trackNow(ctx, name, props))
 }
+// Device and browser come from the browser's own User-Agent line. No IP address is stored.
+export function deviceOf(ua = '') {
+  const device = /iPad/i.test(ua) ? 'iPad' : /iPhone|iPod/i.test(ua) ? 'iPhone' : /Android/i.test(ua) ? (/Mobile/i.test(ua) ? 'Android phone' : 'Android tablet') : /Windows/i.test(ua) ? 'Windows' : /Macintosh|Mac OS X/i.test(ua) ? 'Mac' : /CrOS/i.test(ua) ? 'Chromebook' : /Linux/i.test(ua) ? 'Linux' : ua ? 'Other' : 'Unknown'
+  const browser = /EdgA?\/|Edg\//i.test(ua) ? 'Edge' : /OPR\/|Opera/i.test(ua) ? 'Opera' : /SamsungBrowser/i.test(ua) ? 'Samsung Internet' : /CriOS/i.test(ua) ? 'Chrome (iOS)' : /FxiOS|Firefox/i.test(ua) ? 'Firefox' : /Chrome\//i.test(ua) ? 'Chrome' : /Safari\//i.test(ua) ? 'Safari' : ua ? 'Other' : 'Unknown'
+  return { device, browser }
+}
 async function trackNow(ctx, name, props) {
   try {
-    await ctx.db.insert('events', [{ user_id: ctx.user.id, name, props }])
+    const { device, browser } = deviceOf(ctx.req?.headers?.get('user-agent') ?? '')
+    await ctx.db.insert('events', [{ user_id: ctx.user.id, name, props, device, browser }])
   } catch (e) {
     console.error('event failed:', e.message)
   }
+}
+
+// An abusive or instruction-changing answer is kept with who sent it. Distress messages are never saved.
+const saveFlagged = (ctx, { interviewId, idx, kind, reason, answer }) =>
+  defer(
+    ctx,
+    ctx.db
+      .insert('flagged_answers', [{ user_id: ctx.user.id, interview_id: interviewId, idx, kind, reason, answer_text: String(answer).slice(0, 3000) }])
+      .catch((e) => console.error('flagged save failed:', e.message)),
+  )
+
+// The database returns at most 1000 rows per request, so bigger lists are read page by page.
+async function selectAll(db, table, opts, max = 20000) {
+  const out = []
+  for (let offset = 0; offset < max; offset += 1000) {
+    const page = await db.select(table, { ...opts, limit: 1000, offset })
+    out.push(...page)
+    if (page.length < 1000) break
+  }
+  return out
 }
 
 // Adds one to today's AI-call count without making the learner wait for it.
@@ -377,6 +413,7 @@ router.add('POST', '/api/interviews/:id/answers', async (ctx, { id }, body) => {
   const notice = async (message, strike, reason = strike ? 'unsafe' : 'off_topic') => {
     if (strike) await bump(ctx, { strikes: 1 })
     await track(ctx, 'answer_flagged', { reason })
+    if (reason === 'unsafe') await saveFlagged(ctx, { interviewId: interview.id, idx: interview.current_index, kind: 'answer', reason, answer })
     return { ...(await interviewView(ctx, interview, pre)), notice: message }
   }
 
@@ -493,6 +530,7 @@ router.add('POST', '/api/interviews/:id/followups', async (ctx, { id }, body) =>
   const notice = async (message, strike, reason = strike ? 'unsafe' : 'off_topic') => {
     if (strike) await bump(ctx, { strikes: 1 })
     await track(ctx, 'answer_flagged', { reason })
+    if (reason === 'unsafe') await saveFlagged(ctx, { interviewId: interview.id, idx, kind: 'followup', reason, answer })
     return { ...(await interviewView(ctx, interview, pre)), notice: message }
   }
 
@@ -772,7 +810,7 @@ router.add('PATCH', '/api/admin/settings', async (ctx, _p, body) => {
 router.add('GET', '/api/admin/usage', async (ctx) => {
   requireAdmin(ctx)
   const days = daysParam(ctx, 7, 30)
-  const rows = await ctx.db.select('ai_calls', { filters: { created_at: `gte.${istStart(ctx.now, days - 1)}` }, order: 'created_at.asc', limit: 20000 })
+  const rows = await selectAll(ctx.db, 'ai_calls', { filters: { created_at: `gte.${istStart(ctx.now, days - 1)}` }, order: 'created_at.asc' })
   const names = Object.fromEntries((await ctx.db.select('profiles', { select: 'id,name', limit: 2000 })).map((p) => [p.id, p.name]))
   const today = istDay(ctx.now)
   const blank = () => ({ calls: 0, failed: 0, input: 0, output: 0, users: new Set(), msSum: 0, msN: 0 })
@@ -829,7 +867,7 @@ router.add('GET', '/api/admin/usage', async (ctx) => {
 router.add('GET', '/api/admin/funnel', async (ctx) => {
   requireAdmin(ctx)
   const days = daysParam(ctx, 30, 90)
-  const rows = await ctx.db.select('events', { filters: { created_at: `gte.${istStart(ctx.now, days - 1)}` }, order: 'created_at.asc', limit: 20000 })
+  const rows = await selectAll(ctx.db, 'events', { filters: { created_at: `gte.${istStart(ctx.now, days - 1)}` }, order: 'created_at.asc' })
   const who = (pred) => new Set(rows.filter(pred).map((r) => r.user_id))
   const opened = who((r) => r.name === 'app_open')
   const started = who((r) => r.name === 'interview_started')
@@ -860,6 +898,7 @@ router.add('GET', '/api/admin/funnel', async (ctx) => {
       stage('opened', 'Opened the app', opened),
       stage('started', 'Started an interview', started),
       stage('answered', 'Answered question 1', answered),
+      ...[1, 2, 3, 4].map((k) => stage(`answered_q${k + 1}`, `Answered question ${k + 1}`, who((r) => (r.name === 'answer_submitted' || r.name === 'question_skipped') && r.props?.idx === k))),
       stage('completed', 'Completed an interview', completed),
       stage('followup', 'Answered a follow-up', followed),
     ],
@@ -870,13 +909,147 @@ router.add('GET', '/api/admin/funnel', async (ctx) => {
   }
 })
 
-// The web app tells us when a learner opens it (once per India day). Only this event name is accepted.
+// The web app tells us about a few things the server cannot see. Only these names are accepted.
+const PAGES = new Set(['home', 'interview_setup', 'interview', 'history', 'history_review', 'performance', 'settings', 'topics'])
+const VOICE_KINDS = new Set(['mic_blocked', 'no_speech', 'unsupported', 'sound_blocked', 'mic_ok'])
+const clientBudget = new Map() // per learner: how many events came in this hour (kept per running copy of the Worker)
 router.add('POST', '/api/events', async (ctx, _p, body) => {
-  if (body?.name !== 'app_open') throw new ApiError(400, 'BAD_REQUEST', 'Unknown event.')
-  const since = istStart(ctx.now, 0)
-  const seen = await ctx.db.select('events', { select: 'id', filters: { user_id: eq(ctx.user.id), name: eq('app_open'), created_at: `gte.${since}` }, limit: 1 })
-  if (!seen.length) await track(ctx, 'app_open', {})
+  const name = body?.name
+  if (!['app_open', 'page_view', 'voice_issue'].includes(name)) throw new ApiError(400, 'BAD_REQUEST', 'Unknown event.')
+  if (name === 'app_open') {
+    const since = istStart(ctx.now, 0)
+    const seen = await ctx.db.select('events', { select: 'id', filters: { user_id: eq(ctx.user.id), name: eq('app_open'), created_at: `gte.${since}` }, limit: 1 })
+    if (!seen.length) await track(ctx, 'app_open', {})
+    return { ok: true }
+  }
+  const hour = `${ctx.user.id}:${Math.floor(ctx.now.getTime() / 3600000)}`
+  const used = (clientBudget.get(hour) ?? 0) + 1
+  clientBudget.set(hour, used)
+  if (clientBudget.size > 5000) clientBudget.clear()
+  if (used > 120) return { ok: true } // a stuck page cannot flood the log
+  if (name === 'page_view' && PAGES.has(body?.page)) await track(ctx, 'page_view', { page: body.page })
+  if (name === 'voice_issue' && VOICE_KINDS.has(body?.kind)) await track(ctx, 'voice_issue', { kind: body.kind })
   return { ok: true }
+})
+
+// ---------- Admin: learner activity ----------
+const WEEK_MS = 7 * 86400000
+// Monday of the India week that holds this day (YYYY-MM-DD).
+function weekOf(day) {
+  const d = new Date(`${day}T00:00:00Z`)
+  const back = (d.getUTCDay() + 6) % 7
+  return new Date(d.getTime() - back * 86400000).toISOString().slice(0, 10)
+}
+const detailOf = (e) => {
+  const p = e.props ?? {}
+  return [p.topic, p.idx !== undefined ? `question ${Number(p.idx) + 1}` : null, p.page, p.kind, p.reason, p.purpose].filter(Boolean).join(' · ')
+}
+async function profileMap(ctx) {
+  const rows = await selectAll(ctx.db, 'profiles', { select: 'id,name,email,created_at' }, 5000)
+  return Object.fromEntries(rows.map((p) => [p.id, p]))
+}
+
+router.add('GET', '/api/admin/activity/learners', async (ctx) => {
+  requireAdmin(ctx)
+  const days = daysParam(ctx, 30, 90)
+  const [people, rows] = await Promise.all([
+    profileMap(ctx),
+    selectAll(ctx.db, 'events', { filters: { created_at: `gte.${istStart(ctx.now, days - 1)}` }, order: 'created_at.asc' }),
+  ])
+  const per = {}
+  const blank = () => ({ days: new Set(), started: 0, completed: 0, answered: 0, skipped: 0, flagged: 0, aiErrors: 0, limitHits: 0, last: null, device: '', browser: '' })
+  for (const e of rows) {
+    const t = bump1(per, e.user_id, blank)
+    t.days.add(istDay(new Date(e.created_at)))
+    t.last = e.created_at
+    if (e.device) t.device = e.device
+    if (e.browser) t.browser = e.browser
+    if (e.name === 'interview_started') t.started++
+    else if (e.name === 'interview_completed') t.completed++
+    else if (e.name === 'answer_submitted' || e.name === 'followup_answered') t.answered++
+    else if (e.name === 'question_skipped') t.skipped++
+    else if (e.name === 'answer_flagged') t.flagged++
+    else if (e.name === 'ai_error') t.aiErrors++
+    else if (e.name === 'limit_hit') t.limitHits++
+  }
+  const cutoff = ctx.now.getTime() - WEEK_MS
+  const learners = Object.entries(people).map(([id, p]) => {
+    const t = per[id] ?? blank()
+    const last = t.last ? new Date(t.last).getTime() : 0
+    const status = !t.days.size ? 'Not seen in this period' : t.days.size >= 2 && last >= cutoff ? 'Comes back' : last < cutoff ? 'Dropped off' : 'New'
+    return { id, name: p.name, email: p.email ?? '', joined: (p.created_at ?? '').slice(0, 10), lastSeen: t.last, activeDays: t.days.size, started: t.started, completed: t.completed, answered: t.answered, skipped: t.skipped, flagged: t.flagged, aiErrors: t.aiErrors, limitHits: t.limitHits, device: t.device, browser: t.browser, status }
+  })
+  learners.sort((a, b) => (b.lastSeen ?? '').localeCompare(a.lastSeen ?? ''))
+  const count = (s) => learners.filter((l) => l.status === s).length
+  return { days, learners, totals: { learners: learners.length, comesBack: count('Comes back'), droppedOff: count('Dropped off'), isNew: count('New'), notSeen: count('Not seen in this period') }, truncated: rows.length >= 20000 }
+})
+
+router.add('GET', '/api/admin/activity/frequency', async (ctx) => {
+  requireAdmin(ctx)
+  const rows = await selectAll(ctx.db, 'events', { select: 'user_id,created_at', filters: { created_at: `gte.${istStart(ctx.now, 89)}` }, order: 'created_at.asc' })
+  const weeksOf = {} // learner -> sorted list of weeks they were active
+  for (const e of rows) {
+    const w = weekOf(istDay(new Date(e.created_at)))
+    const set = bump1(weeksOf, e.user_id, () => new Set())
+    set.add(w)
+  }
+  const thisWeek = weekOf(istDay(ctx.now))
+  const weeks = []
+  for (let i = 12; i >= 0; i--) weeks.push(new Date(new Date(`${thisWeek}T00:00:00Z`).getTime() - i * WEEK_MS).toISOString().slice(0, 10))
+  const first = Object.fromEntries(Object.entries(weeksOf).map(([u, s]) => [u, [...s].sort()[0]]))
+  const series = weeks.map((w) => {
+    const active = Object.entries(weeksOf).filter(([, s]) => s.has(w))
+    const isNew = active.filter(([u]) => first[u] === w).length
+    return { week: w, active: active.length, new: isNew, returning: active.length - isNew }
+  })
+  const cohorts = weeks
+    .map((w) => {
+      const members = Object.keys(first).filter((u) => first[u] === w)
+      const offsets = []
+      for (let k = 0; k < 8; k++) {
+        const target = new Date(new Date(`${w}T00:00:00Z`).getTime() + k * WEEK_MS).toISOString().slice(0, 10)
+        offsets.push(target > thisWeek || !members.length ? null : Math.round((members.filter((u) => weeksOf[u].has(target)).length / members.length) * 100))
+      }
+      return { week: w, learners: members.length, offsets }
+    })
+    .filter((c) => c.learners > 0)
+  return { series, cohorts }
+})
+
+router.add('GET', '/api/admin/activity/learner/:id', async (ctx, { id }) => {
+  requireAdmin(ctx)
+  const [prof] = await ctx.db.select('profiles', { filters: { id: eq(id) }, limit: 1 })
+  if (!prof) throw new ApiError(404, 'NOT_FOUND', 'No such learner.')
+  const [events, flagged] = await Promise.all([
+    ctx.db.select('events', { filters: { user_id: eq(id) }, order: 'created_at.desc', limit: 300 }),
+    ctx.db.select('flagged_answers', { filters: { user_id: eq(id) }, order: 'created_at.desc', limit: 50 }),
+  ])
+  return {
+    learner: { id, name: prof.name, email: prof.email ?? '', joined: (prof.created_at ?? '').slice(0, 10) },
+    timeline: events.map((e) => ({ at: e.created_at, event: e.name, detail: detailOf(e), device: e.device ?? '', browser: e.browser ?? '' })),
+    flagged: flagged.map((f) => ({ at: f.created_at, reason: f.reason, kind: f.kind, answer: f.answer_text })),
+  }
+})
+
+router.add('GET', '/api/admin/activity/flagged', async (ctx) => {
+  requireAdmin(ctx)
+  const days = daysParam(ctx, 90, 90)
+  const [people, rows] = await Promise.all([
+    profileMap(ctx),
+    ctx.db.select('flagged_answers', { filters: { created_at: `gte.${istStart(ctx.now, days - 1)}` }, order: 'created_at.desc', limit: 500 }),
+  ])
+  return rows.map((f) => ({ at: f.created_at, learnerId: f.user_id, name: people[f.user_id]?.name ?? '', email: people[f.user_id]?.email ?? '', reason: f.reason, kind: f.kind, answer: f.answer_text }))
+})
+
+// Every event as plain rows, for the CSV download.
+router.add('GET', '/api/admin/activity/events', async (ctx) => {
+  requireAdmin(ctx)
+  const days = daysParam(ctx, 30, 90)
+  const [people, rows] = await Promise.all([
+    profileMap(ctx),
+    selectAll(ctx.db, 'events', { filters: { created_at: `gte.${istStart(ctx.now, days - 1)}` }, order: 'created_at.asc' }),
+  ])
+  return rows.map((e) => ({ at: e.created_at, name: people[e.user_id]?.name ?? '', email: people[e.user_id]?.email ?? '', event: e.name, detail: detailOf(e), device: e.device ?? '', browser: e.browser ?? '' }))
 })
 
 router.add('GET', '/api/history', async (ctx, _p, _b) => {

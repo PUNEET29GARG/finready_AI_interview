@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import Icon from './Icon.jsx'
 import logo from '../assets/logo-full-reversed.png'
-import { getAccount, getFeatureFlags, trackAppOpen } from '../data/api.js'
+import { getAccount, getFeatureFlags, trackAppOpen, trackEvent } from '../data/api.js'
 import { useAuth } from '../auth/AuthProvider.jsx'
 
 // Every sidebar item, with the flag that switches it on.
@@ -17,7 +17,15 @@ const NAV = [
   { to: '/account', label: 'Account', icon: 'account', flag: 'account' },
 ]
 
+// Which screen is open, as a short name. Only these names are recorded.
+const PAGE_NAMES = [[/^\/home/, 'home'], [/^\/interview\/[^/]+/, 'interview'], [/^\/interview/, 'interview_setup'], [/^\/history\/[^/]+/, 'history_review'], [/^\/history/, 'history'], [/^\/performance/, 'performance'], [/^\/account/, 'settings']]
+
 export default function Layout() {
+  const location = useLocation()
+  useEffect(() => {
+    const hit = PAGE_NAMES.find(([re]) => re.test(location.pathname))
+    if (hit) trackEvent('page_view', { page: hit[1] })
+  }, [location.pathname])
   const [flags, setFlags] = useState(null)
   const [admin, setAdmin] = useState(false)
   const { signOut } = useAuth()
